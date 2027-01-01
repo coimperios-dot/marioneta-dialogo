@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Estudio de marionetas</title>
+<style>
+:root{--bg:#171a2b;--p:#232842;--t:#eef0fa;--a:#ffcf33;--l:#3a4166}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t);font:14px system-ui,sans-serif}
+main{display:grid;grid-template-columns:1fr 320px;gap:10px;padding:10px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+canvas{width:100%;max-height:68vh;object-fit:contain;touch-action:none;display:block;background:#000}
+section{background:var(--p);padding:10px;border-radius:8px;margin-bottom:10px}
+h2{font-size:14px;margin:0 0 8px;color:var(--a)}
+button,select,input[type=text],.f{background:var(--l);color:var(--t);border:0;border-radius:6px;padding:7px 9px;font:inherit;cursor:pointer}
+button.on{background:var(--a);color:#171a2b;font-weight:700}
+.f input{display:none}
+.r{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+input[type=range]{flex:1;min-width:90px}
+small{opacity:.7;display:block;line-height:1.4}
+</style>
+</head>
+<body>
+<main>
+<div>
+ <canvas id="cv"></canvas>
+ <section>
+  <div class="r"><button id="play">▶ Reproducir</button><button id="stop">⏹ Inicio</button><input type="range" id="seek" min="0" max="1" step="0.01" value="0"><span id="time">0.0 s</span></div>
+  <div class="r"><button id="cut">✂️ Cortar aquí</button><button id="exp">⏺ Exportar video</button></div>
+  <div class="r" id="cuts"></div>
+  <small>Con el audio sonando, cada cambio se graba solo. En pausa, ajusta y pulsa “Cortar aquí”. Toca un corte para ir a él.</small>
+ </section>
+</div>
+<div>
+ <section><h2>Personajes</h2><div class="r" id="tabs"></div>
+  <div class="r"><input type="text" id="name" size="14"><label class="f">Imágenes<input type="file" id="imgs" accept="image/*" multiple></label></div>
+  <div class="r"><label class="f">Audio<input type="file" id="aud" accept="audio/*"></label><label class="f">Poses (.txt)<input type="file" id="syn" accept=".txt,.srt"></label></div>
+  <small id="info"></small>
+  <div class="r">Pose <select id="pose"></select><select id="view"><option value="lado">3/4</option><option value="frente">Frente</option></select></div>
+  <div class="r">Tamaño <input type="range" id="size" min="0.2" max="2.5" step="0.01"></div>
+  <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
+  <div class="r">Sensibilidad <input type="range" id="sens" min="1" max="100"></div>
+ </section>
+ <section><h2>Planos</h2>
+  <div class="r"><button data-t="1">Primer plano</button><button data-t="2">Dividido 2</button><button data-t="3">Dividido 3</button><button data-t="0">Todos</button></div>
+  <div class="r"><button id="save">Guardar este plano</button><button id="delp">Borrar un plano</button></div>
+  <div class="r" id="plans"></div>
+ </section>
+ <section><h2>Escena</h2>
+  <div class="r">Formato <select id="fmt"><option value="1280x720">Horizontal</option><option value="720x1280">Vertical</option></select> Fondo <input type="color" id="color" value="#00ff00"></div>
+  <div class="r"><label class="f">Fondo guía<input type="file" id="guide" accept="image/*"></label><button id="noguide">Quitar guía</button></div>
+  <div class="r"><label class="f">Guion de poses<input type="file" id="scr" accept=".txt,.srt"></label><button id="noscr">Quitar poses</button></div>
+  <div class="r"><button id="new">Proyecto nuevo</button><button id="psave">💾 Guardar proyecto</button><label class="f">Abrir proyecto<input type="file" id="popen" accept=".json"></label></div>
+  <small>Imágenes en assets: nombre_1_pose_AA.png (frente) o nombre_2_pose_AA.png (3/4).</small>
+ </section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
+const AC=new (window.AudioContext||window.webkitAudioContext)();
+const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+// Nombres de los personajes: deben coincidir con los archivos de assets
+let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
+const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',view:'lado',vis:i<2,think:false,clip:null});
+let L={order:[0,1,2,3,4],ch:C.map((_,i)=>st(i))},sel=0,cuts=[],plans=[],guide=null,guideSrc=null;
+let playing=false,t=0,t0=0,nodes=[],last=-1,rec=null,recDest=AC.createMediaStreamDestination();
+const copy=o=>JSON.parse(JSON.stringify(o));
+const POSES='normal cejaalzada serio advirtiendo analizando sorprendido explicando senalando error celular idea aprobando desaprobando dudando desconcertado sospechando celebrando decepcionado triste enojado'.split(' ');
+const slug=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+let script=[],ready=false,timer;
+async function loadAssets(c){
+ const n=slug(c.name),list=new Set([...POSES,...script.map(e=>e.pose),...c.sync.map(e=>e.pose)]);
+ await Promise.all([...list].flatMap(p=>[1,2].map(async v=>{
+  const get=async q=>{const k=`${p}_${q.toLowerCase()}_${v===1?'frente':'lado'}`;if(c.src[k])return true;const i=await img(`assets/${n}_${v}_${p}_${q}.png`);if(i&&slug(c.name)===n){c.imgs[k]=i;c.poses.add(p)}return !!i};
+  if(await get('AA'))await Promise.all(['AB','BA','BB'].map(get));
+ })));
+}
+function rebuild(){
+ C.forEach(c=>c.tl=[...c.sync]);
+ script.forEach((e,j)=>{
+  let c=C.find(c=>slug(c.name)===e.who);
+  if(!c){const a=Math.floor(e.time*60),b=Math.floor((script[j+1]?script[j+1].time:e.time+3)*60);let max=0;
+   for(const x of C){if(!x.env)continue;const sum=x.env.slice(a,b).reduce((m,v)=>m+v/x.peak,0);if(sum>max){max=sum;c=x}}}
+  if(c)c.tl.push(e);
+ });
+ C.forEach(c=>c.tl.sort((a,b)=>a.time-b.time));
+}
+const dur=()=>Math.max(0,...C.map(c=>c.buf?c.buf.duration:0));
+const read=f=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result);x.readAsDataURL(f)});
+const img=src=>new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src});
+
+async function addImg(c,name,data){
+ const m=name.toLowerCase().match(/(?:^|_)([12])_([a-z0-9]+)_(aa|ab|ba|bb)\.\w+$/);
+ if(!m)return false;
+ const k=`${m[2]}_${m[3]}_${m[1]==='1'?'frente':'lado'}`,i=await img(data);
+ if(!i)return false;
+ c.imgs[k]=i;c.src[k]=[name,data];c.poses.add(m[2]);return true;
+}
+async function addAudio(c,data){
+ const b=await AC.decodeAudioData(await (await fetch(data)).arrayBuffer()),d=b.getChannelData(0),n=Math.floor(b.sampleRate/60),e=[];
+ for(let i=0;i<d.length;i+=n){let s=0,m=Math.min(n,d.length-i);for(let j=0;j<m;j++)s+=d[i+j]**2;e.push(Math.sqrt(s/m))}
+ c.audio=data;c.buf=b;c.env=e;c.peak=[...e].sort((a,b)=>a-b)[Math.floor(e.length*.98)]||1;
+}
+function parseSync(txt){
+ const out=[];let pend=null;
+ const sec=x=>x.replace(',','.').split(':').reduce((a,v)=>a*60+Number(v),0);
+ for(let l of txt.split(/\r?\n/)){
+  l=l.trim();let time,rest;
+  if(l.includes('-->')){pend=sec(l.split('-->')[0].trim());continue}
+  const m=l.match(/^(\d+(?::\d+)+(?:[.,]\d+)?)\s+(.*)/);
+  if(m){time=sec(m[1]);rest=m[2].replace(/".*"/,'')}
+  else{const tag=l.match(/\[(.*?)\]/);if(pend===null||!tag)continue;time=pend;rest=tag[1]}
+  const w=rest.split(/[\s:,]+/).filter(Boolean).map(slug);
+  const who=w.find(x=>C.some(c=>slug(c.name)===x));
+  const pose=w.find(x=>x!==who&&x!=='v'&&x!=='n');
+  if(pose)out.push({time,who,pose,boost:w.includes('v')});
+ }
+ return out.sort((a,b)=>a.time-b.time);
+}
+function talking(c){
+ if(!c.env||!playing)return false;
+ const i=Math.floor(t*60),th=c.peak*(101-c.sens)/400;
+ return c.env.slice(Math.max(0,i-4),i+1).some(v=>v>th);
+}
+function draw(now){
+ const W=cv.width,H=cv.height;
+ g.fillStyle=$('color').value;g.fillRect(0,0,W,H);
+ if(guide&&!rec)g.drawImage(guide,0,0,W,H);
+ for(const i of L.order){
+  const c=C[i],s=L.ch[i];s.box=null;
+  if(!s.vis||(!c.buf&&!Object.keys(c.imgs).length&&rec))continue;
+  const sy=playing?c.tl.filter(e=>e.time<=t).pop():null;
+  const pose=sy?sy.pose:s.pose,talk=talking(c),mouth=talk&&!s.think;
+  const sec=now/1000,blink=(sec%(c.blink+1))<.13;
+  const v=(blink?'b':'a')+(mouth?'a':'b');
+  const get=(p,w)=>c.imgs[`${p}_${v}_${w}`];
+  const other=s.view==='lado'?'frente':'lado';
+  const im=get(pose,s.view)||get(pose,other)||get('normal',s.view)||get('normal',other);
+  const h=s.s*H,w=im?h*im.width/im.height:h*.6;
+  const amp=(talk?(sy&&sy.boost?5:3):1)*H/720;
+  const x=s.x*W+Math.sin(sec*31+i)*amp*.5,y=s.y*H+Math.sin(sec*23+i*2)*amp;
+  g.save();
+  if(s.clip){const[a,b,cw,ch]=s.clip;g.beginPath();g.rect(a*W,b*H,cw*W,ch*H);g.clip()}
+  g.translate(x,y);if(s.flip)g.scale(-1,1);
+  if(im)g.drawImage(im,-w/2,-h,w,h);
+  else{g.fillStyle='#3a4166';g.fillRect(-w/2,-h,w,h);g.fillStyle='#fff';g.font=`${H/24}px sans-serif`;g.textAlign='center';if(s.flip)g.scale(-1,1);g.fillText(c.name,0,-h*.6);g.fillText(blink?'— —':'● ●',0,-h*.45);g.fillText(mouth?'O':'—',0,-h*.3)}
+  g.restore();
+  s.box=[s.x*W-w/2,s.y*H-h,w,h];
+ }
+}
+function frame(now){
+ if(playing){
+  t=AC.currentTime-t0;
+  if(t>=dur()){t=dur();halt()}
+  else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);ui()}}}
+  $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';
+ }
+ draw(now);requestAnimationFrame(frame);
+}
+const cutAt=x=>cuts.reduce((k,c,i)=>c.t<=x+.001?i:k,-1);
+async function play(){
+ if(!dur())return alert('Carga al menos un audio.');
+ await AC.resume();
+ if(t>=dur()-.05)seek(0);
+ last=cutAt(t);if(last>=0)L=copy(cuts[last].L);
+ nodes=C.filter(c=>c.buf&&t<c.buf.duration).map(c=>{const n=AC.createBufferSource();n.buffer=c.buf;n.connect(AC.destination);n.connect(recDest);n.start(0,t);return n});
+ t0=AC.currentTime-t;playing=true;$('play').textContent='⏸ Pausa';ui();
+}
+function halt(){
+ nodes.forEach(n=>n.stop());nodes=[];playing=false;$('play').textContent='▶ Reproducir';
+ if(rec){rec.stop()}
+}
+function seek(v){
+ const was=playing;if(was)halt();
+ t=Number(v);const k=cutAt(t);if(k>=0)L=copy(cuts[k].L);
+ $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';ui();if(was)play();
+}
+function addCut(){
+ const L2=copy(L);L2.ch.forEach(s=>delete s.box);
+ const i=cuts.findIndex(c=>Math.abs(c.t-t)<.2);
+ if(i>=0)cuts[i].L=L2;else cuts.push({t,L:L2});
+ cuts.sort((a,b)=>a.t-b.t);last=cutAt(t);ui();
+}
+const changed=()=>{if(playing&&!rec)addCut();else ui()};
+function btn(box,text,fn,on){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(on)b.className='on';box.append(b)}
+function ui(){
+ const c=C[sel],s=L.ch[sel];
+ $('tabs').innerHTML='';C.forEach((x,i)=>btn($('tabs'),x.name,()=>{sel=i;ui()},i===sel));
+ $('name').value=c.name;$('size').value=s.s;$('sens').value=c.sens;$('view').value=s.view;
+ $('pose').innerHTML='';[...c.poses].forEach(p=>$('pose').add(new Option(p,p)));$('pose').value=s.pose;
+ for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
+ $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.`;
+ $('cuts').innerHTML='';cuts.forEach((k,i)=>{btn($('cuts'),k.t.toFixed(1)+' s',()=>seek(k.t),i===cutAt(t));btn($('cuts'),'×',()=>{cuts.splice(i,1);last=-1;ui()})});
+ $('plans').innerHTML='';plans.forEach(p=>btn($('plans'),p.name,()=>{L=copy(p.L);changed()}));
+ $('seek').max=dur()||1;
+ autosave();
+}
+function template(n){
+ const tall=cv.height>cv.width,withData=i=>C[i].buf||Object.keys(C[i].imgs).length;
+ let ids=[sel,...[0,1,2,3,4].filter(i=>i!==sel&&withData(i)),...[0,1,2,3,4].filter(i=>i!==sel&&!withData(i))];
+ const count=n||Math.max(2,[0,1,2,3,4].filter(withData).length);
+ ids=ids.slice(0,count);if(n!==1)ids.sort();
+ L.ch.forEach(s=>{s.vis=false;s.clip=null});
+ ids.forEach((i,k)=>{const s=L.ch[i];s.vis=true;s.x=(k+.5)/count;s.y=1;s.s=n?(count===1?1.2:.95):Math.min(.75,1.8/count);
+  if(n>1&&tall){s.x=.5;s.y=(k+1)/count;s.s=1.1/count;s.clip=[0,k/count,1,1/count]}
+  else if(n>1)s.clip=[k/count,0,1/count,1];
+  else if(n===1){s.y=1.08}
+  else if(tall)s.s=.9/count+.1});
+ changed();
+}
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>template(+b.dataset.t));
+const edit=(k,v)=>{L.ch[sel][k]=v;changed()};
+$('pose').onchange=e=>edit('pose',e.target.value);
+$('view').onchange=e=>edit('view',e.target.value);
+$('size').oninput=e=>{L.ch[sel].s=+e.target.value};
+$('size').onchange=changed;
+for(const k of['vis','flip','think'])$(k).onclick=()=>edit(k,!L.ch[sel][k]);
+$('front').onclick=()=>{L.order=L.order.filter(i=>i!==sel).concat(sel);changed()};
+$('sens').oninput=e=>{C[sel].sens=+e.target.value;autosave()};
+$('name').onchange=async e=>{const c=C[sel];c.name=e.target.value;c.imgs={};c.poses=new Set(['normal']);for(const[n,u]of Object.values(c.src))await addImg(c,n,u);rebuild();await loadAssets(c);ui()};
+$('imgs').onchange=async e=>{const c=C[sel];let bad=0;for(const f of e.target.files)if(!await addImg(c,f.name,await read(f)))bad++;L.ch[sel].vis=true;e.target.value='';ui();if(bad)alert(bad+' archivos no se cargaron. Nómbralos como bayron_2_normal_AA.png')};
+$('aud').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(playing)halt();try{await addAudio(C[sel],await read(f));rebuild()}catch{alert('No pude leer ese audio. Expórtalo como WAV o MP3.')}ui()};
+$('syn').onchange=async e=>{const f=e.target.files[0];if(f){C[sel].sync=parseSync(await f.text()).map(x=>({...x,who:undefined}));rebuild();await loadAssets(C[sel])}e.target.value='';ui()};
+$('guide').onchange=async e=>{if(!e.target.files[0])return;guideSrc=await read(e.target.files[0]);guide=await img(guideSrc)};
+$('noguide').onclick=()=>guide=guideSrc=null;
+const size=()=>{[cv.width,cv.height]=$('fmt').value.split('x').map(Number)};
+$('fmt').onchange=size;
+$('play').onclick=()=>{if(rec)return;playing?halt():play()};
+$('stop').onclick=()=>{if(playing)halt();seek(0)};
+$('seek').oninput=e=>{if(!rec)seek(e.target.value)};
+$('cut').onclick=addCut;
+$('save').onclick=()=>{const n=prompt('Nombre del plano','Plano '+(plans.length+1));if(n){plans.push({name:n,L:copy(L)});ui()}};
+$('delp').onclick=()=>{const n=prompt('Nombre del plano que quieres borrar');plans=plans.filter(p=>p.name!==n);ui()};
+$('exp').onclick=async()=>{
+ if(!dur())return alert('Carga al menos un audio.');
+ if(rec)return halt();
+ const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+ if(!type)return alert('Este navegador no puede exportar. Prueba con Chrome en computador.');
+ if(playing)halt();await AC.resume();seek(0);
+ const stream=cv.captureStream(30);recDest.stream.getAudioTracks().forEach(a=>stream.addTrack(a));
+ const parts=[],r=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6});
+ r.ondataavailable=e=>parts.push(e.data);
+ r.onstop=()=>{download(new Blob(parts,{type}),'escena.'+(type.includes('mp4')?'mp4':'webm'));rec=null;$('exp').textContent='⏺ Exportar video'};
+ rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
+};
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value});
+async function unpack(p){
+ const list=[];script=p.script||[];
+ for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
+ C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
+ $('fmt').value=p.fmt;$('color').value=p.color;size();rebuild();await Promise.all(C.map(loadAssets));
+}
+function db(mode,fn){return new Promise((ok,no)=>{const q=indexedDB.open('estudio_marionetas',1);q.onupgradeneeded=()=>q.result.createObjectStore('p');q.onerror=no;q.onsuccess=()=>{const x=q.result.transaction('p',mode),res=fn(x.objectStore('p'));x.oncomplete=()=>{q.result.close();ok(res.result)};x.onerror=x.onabort=no}})}
+function autosave(){if(!ready||playing)return;clearTimeout(timer);timer=setTimeout(()=>db('readwrite',o=>o.put(pack(),'auto')).catch(()=>$('info').textContent='No se pudo guardar en este navegador. Usa Guardar proyecto.'),800)}
+$('psave').onclick=()=>download(new Blob([JSON.stringify(pack())]),'proyecto.json');
+$('popen').onchange=async e=>{
+ if(playing)halt();
+ try{await unpack(JSON.parse(await e.target.files[0].text()));seek(0)}catch{alert('No pude abrir ese proyecto.')}
+ e.target.value='';
+};
+$('new').onclick=async()=>{if(!confirm('¿Borrar el trabajo guardado en este navegador?'))return;ready=false;clearTimeout(timer);await db('readwrite',o=>o.delete('auto'));location.reload()};
+$('scr').onchange=async e=>{const f=e.target.files[0];if(!f)return;script=parseSync(await f.text());e.target.value='';rebuild();await Promise.all(C.map(loadAssets));ui();if(!script.length)alert('No encontré poses en ese archivo.')};
+$('noscr').onclick=()=>{script=[];C.forEach(c=>c.sync=[]);rebuild();ui()};
+let drag=null;
+const pos=e=>{const r=cv.getBoundingClientRect(),k=Math.min(r.width/cv.width,r.height/cv.height);return[(e.clientX-r.left-(r.width-cv.width*k)/2)/k,(e.clientY-r.top-(r.height-cv.height*k)/2)/k]};
+cv.onpointerdown=e=>{
+ const[x,y]=pos(e);
+ const i=[...L.order].reverse().find(i=>{const b=L.ch[i].box;return b&&x>b[0]&&x<b[0]+b[2]&&y>b[1]&&y<b[1]+b[3]});
+ if(i===undefined)return;
+ sel=i;drag={dx:x/cv.width-L.ch[i].x,dy:y/cv.height-L.ch[i].y};cv.setPointerCapture(e.pointerId);ui();
+};
+cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e),s=L.ch[sel];s.x=x/cv.width-drag.dx;s.y=y/cv.height-drag.dy;drag.moved=true};
+cv.onpointerup=cv.onpointercancel=()=>{if(drag&&drag.moved)changed();drag=null};
+onkeydown=e=>{if(e.code==='Space'&&e.target.type!=='text'){e.preventDefault();$('play').click()}};
+size();ui();requestAnimationFrame(frame);
+(async()=>{
+ try{const p=await db('readonly',o=>o.get('auto'));if(p)await unpack(p);else await Promise.all(C.map(loadAssets))}catch{await Promise.all(C.map(loadAssets))}
+ ready=true;ui();
+})();
+</script>
+</body>
+</html>
