@@ -186,24 +186,22 @@ function draw(now){
   const head=get(face,s.view)||get(face,other)||get('normal',s.view)||get('normal',other);
   const bi=c.imgs['b_'+bk],hand=c.imgs['m_'+bk];
   const h=s.s*H,w=bi?h*bi.width/bi.height:h*.6;
-  const amp=(talk?(past.length&&past[past.length-1].boost?c.vibV:c.vibN):1)*H/720;
-  const x=s.x*W+Math.sin(sec*31+i)*amp*.4,y=s.y*H+Math.sin(sec*23+i*2)*amp*.4;
+  const amp=(talk?(past.length&&past[past.length-1].boost?c.vibV:c.vibN):.4)*H/720;
+  const x=s.x*W+Math.sin(sec*31+i)*amp,y=s.y*H+Math.sin(sec*23+i*2)*amp;
   const[nx,ny]=c.neck[bk]||[.5,.22],px=(nx-.5)*w,py=(ny-1)*h;
   const hh=h*c.head,hw=head?hh*head.width/head.height:hh*.8;
   g.save();
   if(s.clip){const[a,b,cw,ch]=s.clip;g.beginPath();g.rect(a*W,b*H,cw*W,ch*H);g.clip()}
-  // la cabeza vibra un poco más que el cuerpo al hablar
-  const bob=talk?Math.sin(sec*19+i)*amp*.6:0;
   const paint=q=>{
    q.save();q.translate(x,y);if(s.flip)q.scale(-1,1);
    if(bi)q.drawImage(bi,-w/2,-h,w,h);else{q.fillStyle='#3a4166';q.fillRect(-w/2,py,w,-py)}
-   if(head)q.drawImage(head,px-hw/2,py-hh+bob,hw,hh);
+   if(head)q.drawImage(head,px-hw/2,py-hh,hw,hh);
    else{q.fillStyle='#596199';q.fillRect(px-hw/2,py-hh,hw,hh);q.fillStyle='#fff';q.font=`${H/30}px sans-serif`;q.textAlign='center';q.fillText(c.name+(mouth?' O':' —'),px,py-hh/2)}
    if(hand)q.drawImage(hand,-w/2,-h,w,h);
    q.restore();
   };
   const hx=x+(s.flip?-px:px);
-  if($('bon').checked)outline(Math.min(x-w/2,hx-hw/2),Math.min(y-h,y+py-hh+bob),Math.max(x+w/2,hx+hw/2),Math.max(y,y+py+bob),paint);
+  if($('bon').checked)outline(Math.min(x-w/2,hx-hw/2),Math.min(y-h,y+py-hh),Math.max(x+w/2,hx+hw/2),Math.max(y,y+py),paint);
   else paint(g);
   if(fixing&&i===sel&&!rec){g.setLineDash([8,6]);g.strokeStyle='#ff2d95';g.lineWidth=2;g.strokeRect(hx-hw/2,y+py-hh,hw,hh)}
   g.restore();
