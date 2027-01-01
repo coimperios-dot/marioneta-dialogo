@@ -47,7 +47,10 @@ small{opacity:.7;display:block;line-height:1.4}
   <small>Con “Mover cabeza” activo, arrastra sobre la vista o usa las flechas (Shift avanza más). Púlsalo otra vez para terminar.</small>
   <div class="r">Tamaño <input type="range" id="size" min="0.2" max="4" step="0.01"></div>
   <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
-  <div class="r">Sensibilidad <input type="range" id="sens" min="1" max="100"></div>
+  <div class="r">Sensibilidad <input type="range" id="sens" min="1" max="100"><span id="senst"></span></div>
+  <small>Cuánto sonido hace falta para contar como voz. Baja: solo lo fuerte. Alta: hasta el ruido de fondo.</small>
+  <div class="r">Boca abierta <input type="range" id="mo" min="40" max="400" step="10"><span id="mot"></span></div>
+  <div class="r">Boca cerrada <input type="range" id="mc" min="0" max="400" step="10"><span id="mct"></span></div>
   <div class="r">Vibración normal (N) <input type="range" id="vn" min="0" max="20" step="0.5"><span id="vnt"></span></div>
   <div class="r">Vibración mayor (V) <input type="range" id="vv" min="0" max="30" step="0.5"><span id="vvt"></span></div>
  </section>
@@ -70,7 +73,7 @@ small{opacity:.7;display:block;line-height:1.4}
 <script>
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
-const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,vibN:3,vibV:5,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
 // Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
 const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'sentado_1',view:'lado',vis:i<2,think:false,clip:null});
@@ -169,6 +172,12 @@ function voices(){
  q.fillStyle='#ff5c7a';for(const k of cuts)if(k.t>=from&&k.t<=from+span)q.fillRect(px(k.t),0,2,H);
  q.fillStyle='#fff';q.fillRect(px(t),0,2,H);
 }
+// mientras hay voz, la boca alterna abierta / cerrada con los tiempos de cada personaje
+function mouthOpen(c){
+ const th=c.peak*(101-c.sens)/400;let i=Math.floor(t*60),quiet=0,start=i;
+ for(;i>=0&&quiet<5;i--){if(c.env[i]>th){start=i;quiet=0}else quiet++}
+ return (Math.max(0,t-start/60)*1000)%(c.mOpen+c.mClosed)<c.mOpen;
+}
 function draw(now){
  const W=cv.width,H=cv.height;
  g.fillStyle=$('color').value;g.fillRect(0,0,W,H);
@@ -177,7 +186,7 @@ function draw(now){
   const c=C[i],s=L.ch[i];s.box=s.bb=s.hb=null;
   if(!s.vis||(!c.buf&&!Object.keys(c.imgs).length&&rec))continue;
   const past=playing?c.tl.filter(e=>e.time<=t):[];
-  const talk=talking(c),mouth=talk&&!s.think,sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
+  const talk=talking(c),mouth=talk&&!s.think&&mouthOpen(c),sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
   const sp=past.filter(e=>e.pose).pop();
   let face=sp?sp.pose:s.pose;
   const body=s.body,bk=c.imgs['b_'+body]?body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||body;
@@ -265,7 +274,7 @@ function ui(){
  $('pose').innerHTML='';[...c.poses].forEach(p=>$('pose').add(new Option(p,p)));$('pose').value=s.pose;
  gallery();
  $('head').value=c.head;
- $('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
+ $('mo').value=c.mOpen;$('mc').value=c.mClosed;$('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
  for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
  $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.`;
  $('cuts').innerHTML='';cuts.forEach((k,i)=>{btn($('cuts'),k.t.toFixed(1)+' s',()=>seek(k.t),i===cutAt(t));btn($('cuts'),'×',()=>{cuts.splice(i,1);last=-1;ui()})});
@@ -293,7 +302,7 @@ const edit=(k,v)=>{L.ch[sel][k]=v;GEO.includes(k)?geo():changed()};
 $('pose').onchange=e=>edit('pose',e.target.value);
 $('bodies').onclick=()=>{gal=!gal;post=L.ch[sel].body.startsWith('parado')?'parado':'sentado';ui()};
 $('head').oninput=e=>{C[sel].head=+e.target.value;autosave()};
-function labels(){$('vnt').textContent=$('vn').value+' px';$('vvt').textContent=$('vv').value+' px';$('bdt').textContent=$('bdur').value+' ms'}
+function labels(){$('senst').textContent=$('sens').value;$('mot').textContent=$('mo').value+' ms';$('mct').textContent=$('mc').value+' ms';$('vnt').textContent=$('vn').value+' px';$('vvt').textContent=$('vv').value+' px';$('bdt').textContent=$('bdur').value+' ms'}
 for(const[id,k]of[['vn','vibN'],['vv','vibV']])$(id).oninput=e=>{C[sel][k]=+e.target.value;labels();autosave()};
 $('bdur').oninput=()=>{labels();autosave()};
 $('fix').onclick=()=>{fixing=!fixing;ui()};
@@ -303,7 +312,8 @@ $('size').onchange=geo;
 $('reset').onclick=()=>{if(!L.key)return;delete mem[L.key];template(+L.key[0])};
 for(const k of['vis','flip','think'])$(k).onclick=()=>edit(k,!L.ch[sel][k]);
 $('front').onclick=()=>{L.order=L.order.filter(i=>i!==sel).concat(sel);geo()};
-$('sens').oninput=e=>{C[sel].sens=+e.target.value;autosave()};
+$('sens').oninput=e=>{C[sel].sens=+e.target.value;labels();autosave()};
+for(const[id,k]of[['mo','mOpen'],['mc','mClosed']])$(id).oninput=e=>{C[sel][k]=+e.target.value;labels();autosave()};
 $('name').onchange=async e=>{const c=C[sel];c.name=e.target.value;c.imgs={};c.poses=new Set(['normal']);c.bodies=new Set();for(const[n,u]of Object.values(c.src))await addImg(c,n,u);rebuild();await loadAssets(c);ui()};
 $('imgs').onchange=async e=>{const c=C[sel];let bad=0;for(const f of e.target.files)if(!await addImg(c,f.name,await read(f)))bad++;L.ch[sel].vis=true;e.target.value='';ui();if(bad)alert(bad+' archivos no se cargaron. Nómbralos como bayron_cabeza_2_normal_AA.png')};
 $('aud').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(playing)halt();try{await addAudio(C[sel],await read(f));rebuild()}catch{alert('No pude leer ese audio. Expórtalo como WAV o MP3.')}ui()};
@@ -331,10 +341,10 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,vibN:c.vibN,vibV:c.vibV,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
+const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
 async function unpack(p){
  const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;
- for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
+ for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
 }
