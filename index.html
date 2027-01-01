@@ -21,6 +21,7 @@ input[type=range]{flex:1;min-width:90px}
 small{opacity:.7;display:block;line-height:1.4}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:100%;max-height:260px;overflow:auto}
 .grid img{width:100%;height:80px;object-fit:contain;display:block}
+#voz{height:auto;max-height:none;background:#11142a;border-radius:6px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -29,6 +30,7 @@ small{opacity:.7;display:block;line-height:1.4}
  <canvas id="cv"></canvas>
  <section>
   <div class="r"><button id="play">▶ Reproducir</button><button id="stop">⏹ Inicio</button><input type="range" id="seek" min="0" max="1" step="0.01" value="0"><span id="time">0.0 s</span></div>
+  <div id="vozbox" hidden><canvas id="voz"></canvas><div class="r">Barra de voz: ver <select id="zoom"><option value="0">todo</option><option value="30">30 s</option><option value="10">10 s</option></select></div></div>
   <div class="r"><button id="cut">✂️ Cortar aquí</button><button id="exp">⏺ Exportar video</button></div>
   <div class="r" id="cuts"></div>
   <small>Con el audio sonando, cada cambio se graba solo. En pausa, ajusta y pulsa “Cortar aquí”. Toca un corte para ir a él.</small>
@@ -41,7 +43,8 @@ small{opacity:.7;display:block;line-height:1.4}
   <small id="info"></small>
   <div class="r">Cara <select id="pose"></select> <select id="view"><option value="lado">3/4</option><option value="frente">Frente</option></select> <button id="bodies">Cuerpos</button></div>
   <div class="r" id="gal"></div>
-  <div class="r">Cabeza <input type="range" id="head" min="0.15" max="0.9" step="0.01"><button id="fix">Fijar cuello</button></div>
+  <div class="r">Cabeza <input type="range" id="head" min="0.1" max="1.5" step="0.01"><button id="fix">Mover cabeza</button></div>
+  <small>Con “Mover cabeza” activo, arrastra sobre la vista o usa las flechas (Shift avanza más). Púlsalo otra vez para terminar.</small>
   <div class="r">Tamaño <input type="range" id="size" min="0.2" max="4" step="0.01"></div>
   <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
   <div class="r">Sensibilidad <input type="range" id="sens" min="1" max="100"></div>
@@ -54,6 +57,7 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r" id="plans"></div>
  </section>
  <section><h2>Escena</h2>
+  <div class="r"><label><input type="checkbox" id="bon"> Borde exterior</label><input type="color" id="bcol" value="#ffffff"><input type="range" id="bw" min="1" max="25" value="6"><span id="bwt">6 px</span></div>
   <div class="r">Duración del parpadeo <input type="range" id="bdur" min="50" max="500" step="10" value="130"><span id="bdt"></span></div>
   <div class="r">Formato <select id="fmt"><option value="1280x720">Horizontal</option><option value="720x1280">Vertical</option></select> Fondo <input type="color" id="color" value="#00ff00"></div>
   <div class="r"><label class="f">Fondo guía<input type="file" id="guide" accept="image/*"></label><button id="noguide">Quitar guía</button></div>
@@ -135,12 +139,42 @@ function talking(c){
  const i=Math.floor(t*60),th=c.peak*(101-c.sens)/400;
  return c.env.slice(Math.max(0,i-4),i+1).some(v=>v>th);
 }
+const A=document.createElement('canvas'),B=document.createElement('canvas');
+// silueta de cabeza + cuerpo juntos: el borde solo sale por fuera
+function outline(x0,y0,x1,y1,paint){
+ const R=+$('bw').value*cv.height/720,X=Math.floor(x0-2),Y=Math.floor(y0-2);
+ A.width=B.width=Math.max(1,Math.ceil(x1-x0+4));A.height=B.height=Math.max(1,Math.ceil(y1-y0+4));
+ const a=A.getContext('2d'),b=B.getContext('2d');
+ a.translate(-X,-Y);paint(a);
+ b.drawImage(A,0,0);b.globalCompositeOperation='source-in';b.fillStyle=$('bcol').value;b.fillRect(0,0,B.width,B.height);
+ const N=Math.max(16,Math.min(48,Math.round(R*3)));
+ for(let k=0;k<N;k++){const q=k/N*2*Math.PI;g.drawImage(B,X+Math.cos(q)*R,Y+Math.sin(q)*R)}
+ g.drawImage(A,X,Y);
+}
+function voices(){
+ const list=C.map((c,i)=>[c,i]).filter(([c])=>c.env);$('vozbox').hidden=!list.length;
+ if(!list.length)return;
+ const v=$('voz'),W=v.clientWidth,H=list.length*22;if(v.width!==W||v.height!==H){v.width=W;v.height=H}
+ const q=v.getContext('2d'),D=dur(),span=Math.min(+$('zoom').value||D,D),from=Math.max(0,Math.min(t-span/2,D-span)),L0=90,px=x=>L0+(x-from)/span*(W-L0);
+ v.view={from,span,L0};q.clearRect(0,0,W,H);q.font='12px system-ui';q.textBaseline='middle';
+ list.forEach(([c,i],row)=>{
+  const y=row*22,th=c.peak*(101-c.sens)/400;
+  q.fillStyle=i===sel?'#ffcf33':'#eef0fa';q.fillText(c.name.slice(0,12),4,y+11);
+  q.fillStyle=i===sel?'#ffcf33':'#4fd1a5';
+  for(let x=L0;x<W;x++){
+   const a=Math.floor((from+(x-L0)/(W-L0)*span)*60),b=Math.max(a+1,Math.floor((from+(x+1-L0)/(W-L0)*span)*60));
+   for(let k=Math.max(0,a-4);k<b&&k<c.env.length;k++)if(c.env[k]>th){q.fillRect(x,y+3,1,16);break}
+  }
+ });
+ q.fillStyle='#ff5c7a';for(const k of cuts)if(k.t>=from&&k.t<=from+span)q.fillRect(px(k.t),0,2,H);
+ q.fillStyle='#fff';q.fillRect(px(t),0,2,H);
+}
 function draw(now){
  const W=cv.width,H=cv.height;
  g.fillStyle=$('color').value;g.fillRect(0,0,W,H);
  if(guide&&!rec)g.drawImage(guide,0,0,W,H);
  for(const i of L.order){
-  const c=C[i],s=L.ch[i];s.box=s.bb=null;
+  const c=C[i],s=L.ch[i];s.box=s.bb=s.hb=null;
   if(!s.vis||(!c.buf&&!Object.keys(c.imgs).length&&rec))continue;
   const past=playing?c.tl.filter(e=>e.time<=t):[];
   const talk=talking(c),mouth=talk&&!s.think,sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
@@ -158,13 +192,20 @@ function draw(now){
   const hh=h*c.head,hw=head?hh*head.width/head.height:hh*.8;
   g.save();
   if(s.clip){const[a,b,cw,ch]=s.clip;g.beginPath();g.rect(a*W,b*H,cw*W,ch*H);g.clip()}
-  g.translate(x,y);if(s.flip)g.scale(-1,1);
-  if(bi)g.drawImage(bi,-w/2,-h,w,h);else{g.fillStyle='#3a4166';g.fillRect(-w/2,py,w,-py)}
   // la cabeza vibra un poco más que el cuerpo al hablar
   const bob=talk?Math.sin(sec*19+i)*amp*.6:0;
-  if(head)g.drawImage(head,px-hw/2,py-hh+bob,hw,hh);
-  else{g.fillStyle='#596199';g.fillRect(px-hw/2,py-hh,hw,hh);g.fillStyle='#fff';g.font=`${H/30}px sans-serif`;g.textAlign='center';g.fillText(c.name+(mouth?' O':' —'),px,py-hh/2)}
-  if(hand)g.drawImage(hand,-w/2,-h,w,h);
+  const paint=q=>{
+   q.save();q.translate(x,y);if(s.flip)q.scale(-1,1);
+   if(bi)q.drawImage(bi,-w/2,-h,w,h);else{q.fillStyle='#3a4166';q.fillRect(-w/2,py,w,-py)}
+   if(head)q.drawImage(head,px-hw/2,py-hh+bob,hw,hh);
+   else{q.fillStyle='#596199';q.fillRect(px-hw/2,py-hh,hw,hh);q.fillStyle='#fff';q.font=`${H/30}px sans-serif`;q.textAlign='center';q.fillText(c.name+(mouth?' O':' —'),px,py-hh/2)}
+   if(hand)q.drawImage(hand,-w/2,-h,w,h);
+   q.restore();
+  };
+  const hx=x+(s.flip?-px:px);
+  if($('bon').checked)outline(Math.min(x-w/2,hx-hw/2),Math.min(y-h,y+py-hh+bob),Math.max(x+w/2,hx+hw/2),Math.max(y,y+py+bob),paint);
+  else paint(g);
+  if(fixing&&i===sel&&!rec){g.setLineDash([8,6]);g.strokeStyle='#ff2d95';g.lineWidth=2;g.strokeRect(hx-hw/2,y+py-hh,hw,hh)}
   g.restore();
   s.bb=[s.x*W-w/2,s.y*H-h,w,h,bk];
   const top=Math.min(s.y*H-h,s.y*H+py-hh);
@@ -178,7 +219,7 @@ function frame(now){
   else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);ui()}}}
   $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';
  }
- draw(now);requestAnimationFrame(frame);
+ draw(now);voices();requestAnimationFrame(frame);
 }
 const cutAt=x=>cuts.reduce((k,c,i)=>c.t<=x+.001?i:k,-1);
 async function play(){
@@ -199,7 +240,7 @@ function seek(v){
  $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';ui();if(was)play();
 }
 function addCut(){
- const L2=copy(L);L2.ch.forEach(s=>{delete s.box;delete s.bb});
+ const L2=copy(L);L2.ch.forEach(s=>{delete s.box;delete s.bb;delete s.hb});
  const i=cuts.findIndex(c=>Math.abs(c.t-t)<.2);
  if(i>=0)cuts[i].L=L2;else cuts.push({t,L:L2});
  cuts.sort((a,b)=>a.t-b.t);last=cutAt(t);ui();
@@ -292,12 +333,12 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,vibN:c.vibN,vibV:c.vibV,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value});
+const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,vibN:c.vibN,vibV:c.vibV,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
 async function unpack(p){
  const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;
  for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
- $('fmt').value=p.fmt;$('color').value=p.color;size();rebuild();await Promise.all(C.map(loadAssets));
+ $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
 }
 function db(mode,fn){return new Promise((ok,no)=>{const q=indexedDB.open('estudio_marionetas_v3',1);q.onupgradeneeded=()=>q.result.createObjectStore('p');q.onerror=no;q.onsuccess=()=>{const x=q.result.transaction('p',mode),res=fn(x.objectStore('p'));x.oncomplete=()=>{q.result.close();ok(res.result)};x.onerror=x.onabort=no}})}
 function autosave(){if(!ready||playing)return;clearTimeout(timer);timer=setTimeout(()=>db('readwrite',o=>o.put(pack(),'auto')).catch(()=>$('info').textContent='No se pudo guardar en este navegador. Usa Guardar proyecto.'),800)}
@@ -314,14 +355,24 @@ let drag=null;
 const pos=e=>{const r=cv.getBoundingClientRect(),k=Math.min(r.width/cv.width,r.height/cv.height);return[(e.clientX-r.left-(r.width-cv.width*k)/2)/k,(e.clientY-r.top-(r.height-cv.height*k)/2)/k]};
 cv.onpointerdown=e=>{
  const[x,y]=pos(e);
- if(fixing){const b=L.ch[sel].bb;if(b){let nx=(x-b[0])/b[2];if(L.ch[sel].flip)nx=1-nx;C[sel].neck[b[4]]=[nx,(y-b[1])/b[3]]}fixing=false;ui();return}
+ if(fixing){drag={neck:true,x,y};cv.setPointerCapture(e.pointerId);return}
  const i=[...L.order].reverse().find(i=>{const b=L.ch[i].box;return b&&x>b[0]&&x<b[0]+b[2]&&y>b[1]&&y<b[1]+b[3]});
  if(i===undefined)return;
  sel=i;drag={dx:x/cv.width-L.ch[i].x,dy:y/cv.height-L.ch[i].y};cv.setPointerCapture(e.pointerId);ui();
 };
-cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e),s=L.ch[sel];s.x=x/cv.width-drag.dx;s.y=y/cv.height-drag.dy;drag.moved=true};
-cv.onpointerup=cv.onpointercancel=()=>{if(drag&&drag.moved)geo();drag=null};
-onkeydown=e=>{if(e.code==='Space'&&e.target.type!=='text'){e.preventDefault();$('play').click()}};
+cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e),s=L.ch[sel];if(drag.neck){nudge(x-drag.x,y-drag.y);drag.x=x;drag.y=y;return}s.x=x/cv.width-drag.dx;s.y=y/cv.height-drag.dy;drag.moved=true};
+cv.onpointerup=cv.onpointercancel=()=>{if(drag&&drag.neck)autosave();else if(drag&&drag.moved)geo();drag=null};
+function nudge(dx,dy){
+ const s=L.ch[sel],b=s.bb;if(!b)return;
+ const n=C[sel].neck[b[4]]||[.5,.22];
+ C[sel].neck[b[4]]=[n[0]+(s.flip?-dx:dx)/b[2],n[1]+dy/b[3]];
+}
+$('voz').onpointerdown=e=>{const v=e.target.view;if(rec||!v)return;const x=e.offsetX*e.target.width/e.target.clientWidth;if(x>=v.L0)seek(v.from+(x-v.L0)/(e.target.width-v.L0)*v.span)};
+for(const id of['bon','bcol','bw'])$(id).oninput=()=>{$('bwt').textContent=$('bw').value+' px';autosave()};
+onkeydown=e=>{
+ const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.code];
+ if(fixing&&d&&e.target.type!=='text'){e.preventDefault();const k=e.shiftKey?10:1;nudge(d[0]*k,d[1]*k);autosave();return}
+if(e.code==='Space'&&e.target.type!=='text'){e.preventDefault();$('play').click()}};
 size();ui();requestAnimationFrame(frame);
 (async()=>{
  try{const p=await db('readonly',o=>o.get('auto'));if(p)await unpack(p);else await Promise.all(C.map(loadAssets))}catch{await Promise.all(C.map(loadAssets))}
