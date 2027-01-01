@@ -42,6 +42,8 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r">Tamaño <input type="range" id="size" min="0.2" max="4" step="0.01"></div>
   <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
   <div class="r">Sensibilidad <input type="range" id="sens" min="1" max="100"></div>
+  <div class="r">Vibración normal (N) <input type="range" id="vn" min="0" max="20" step="0.5"><span id="vnt"></span></div>
+  <div class="r">Vibración mayor (V) <input type="range" id="vv" min="0" max="30" step="0.5"><span id="vvt"></span></div>
  </section>
  <section><h2>Planos</h2>
   <div class="r"><button data-t="1">Primer plano</button><button data-t="2">Dividido 2</button><button data-t="3">Dividido 3</button><button data-t="0">Todos</button></div>
@@ -49,6 +51,7 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r" id="plans"></div>
  </section>
  <section><h2>Escena</h2>
+  <div class="r">Duración del parpadeo <input type="range" id="bdur" min="50" max="500" step="10" value="130"><span id="bdt"></span></div>
   <div class="r">Formato <select id="fmt"><option value="1280x720">Horizontal</option><option value="720x1280">Vertical</option></select> Fondo <input type="color" id="color" value="#00ff00"></div>
   <div class="r"><label class="f">Fondo guía<input type="file" id="guide" accept="image/*"></label><button id="noguide">Quitar guía</button></div>
   <div class="r"><label class="f">Guion de toda la escena<input type="file" id="scr" accept=".txt,.srt"></label><button id="noscr">Quitar poses</button></div>
@@ -60,7 +63,7 @@ small{opacity:.7;display:block;line-height:1.4}
 <script>
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
-const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(['normal']),neck:{},head:.38,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(['normal']),neck:{},head:.38,vibN:3,vibV:5,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
 // Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
 const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'normal',view:'lado',vis:i<2,think:false,clip:null});
@@ -137,7 +140,7 @@ function draw(now){
   const c=C[i],s=L.ch[i];s.box=s.bb=null;
   if(!s.vis||(!c.buf&&!Object.keys(c.imgs).length&&rec))continue;
   const past=playing?c.tl.filter(e=>e.time<=t):[],lastOf=k=>past.filter(e=>e[k]).pop();
-  const talk=talking(c),mouth=talk&&!s.think,sec=now/1000,blink=(sec%(c.blink+1))<.13;
+  const talk=talking(c),mouth=talk&&!s.think,sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
   const sp=lastOf('pose'),sb=lastOf('body');
   let face=sp?sp.pose:s.pose;
   if(!c.tl.length&&!talk&&face==='normal'&&c.poses.has('escuchando'))face='escuchando';
@@ -147,7 +150,7 @@ function draw(now){
   const head=get(face,s.view)||get(face,other)||get('normal',s.view)||get('normal',other);
   const bi=c.imgs['b_'+bk],hand=c.imgs['m_'+bk];
   const h=s.s*H,w=bi?h*bi.width/bi.height:h*.6;
-  const amp=(talk?(past.length&&past[past.length-1].boost?5:3):1)*H/720;
+  const amp=(talk?(past.length&&past[past.length-1].boost?c.vibV:c.vibN):1)*H/720;
   const x=s.x*W+Math.sin(sec*31+i)*amp*.4,y=s.y*H+Math.sin(sec*23+i*2)*amp*.4;
   const[nx,ny]=c.neck[bk]||[.5,.22],px=(nx-.5)*w,py=(ny-1)*h;
   const hh=h*c.head,hw=head?hh*head.width/head.height:hh*.8;
@@ -211,7 +214,8 @@ function ui(){
  $('name').value=c.name;$('size').value=s.s;$('sens').value=c.sens;$('view').value=s.view;
  $('pose').innerHTML='';[...c.poses].forEach(p=>$('pose').add(new Option(p,p)));$('pose').value=s.pose;
  $('body').innerHTML='';[...c.bodies].forEach(p=>$('body').add(new Option(p,p)));$('body').value=s.body;
- $('head').value=c.head;$('fix').className=fixing?'on':'';
+ $('head').value=c.head;
+ $('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
  for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
  $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.`;
  $('cuts').innerHTML='';cuts.forEach((k,i)=>{btn($('cuts'),k.t.toFixed(1)+' s',()=>seek(k.t),i===cutAt(t));btn($('cuts'),'×',()=>{cuts.splice(i,1);last=-1;ui()})});
@@ -239,6 +243,9 @@ const edit=(k,v)=>{L.ch[sel][k]=v;GEO.includes(k)?geo():changed()};
 $('pose').onchange=e=>edit('pose',e.target.value);
 $('body').onchange=e=>edit('body',e.target.value);
 $('head').oninput=e=>{C[sel].head=+e.target.value;autosave()};
+function labels(){$('vnt').textContent=$('vn').value+' px';$('vvt').textContent=$('vv').value+' px';$('bdt').textContent=$('bdur').value+' ms'}
+for(const[id,k]of[['vn','vibN'],['vv','vibV']])$(id).oninput=e=>{C[sel][k]=+e.target.value;labels();autosave()};
+$('bdur').oninput=()=>{labels();autosave()};
 $('fix').onclick=()=>{fixing=!fixing;ui()};
 $('view').onchange=e=>edit('view',e.target.value);
 $('size').oninput=e=>{L.ch[sel].s=+e.target.value};
@@ -274,10 +281,10 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value});
+const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,vibN:c.vibN,vibV:c.vibV,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value});
 async function unpack(p){
- const list=[];script=p.script||[];mem=p.mem||{};
- for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
+ const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;
+ for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;size();rebuild();await Promise.all(C.map(loadAssets));
 }
