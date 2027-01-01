@@ -19,6 +19,8 @@ button.on{background:var(--a);color:#171a2b;font-weight:700}
 .r{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
 input[type=range]{flex:1;min-width:90px}
 small{opacity:.7;display:block;line-height:1.4}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:100%;max-height:260px;overflow:auto}
+.grid img{width:100%;height:80px;object-fit:contain;display:block}
 </style>
 </head>
 <body>
@@ -37,7 +39,8 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r"><input type="text" id="name" size="14"><label class="f">Imágenes<input type="file" id="imgs" accept="image/*" multiple></label></div>
   <div class="r"><label class="f">Audio<input type="file" id="aud" accept="audio/*"></label><label class="f">Guion del personaje<input type="file" id="syn" accept=".txt,.srt"></label></div>
   <small id="info"></small>
-  <div class="r">Cara <select id="pose"></select> Cuerpo <select id="body"></select><select id="view"><option value="lado">3/4</option><option value="frente">Frente</option></select></div>
+  <div class="r">Cara <select id="pose"></select> <select id="view"><option value="lado">3/4</option><option value="frente">Frente</option></select> <button id="bodies">Cuerpos</button></div>
+  <div class="r" id="gal"></div>
   <div class="r">Cabeza <input type="range" id="head" min="0.15" max="0.9" step="0.01"><button id="fix">Fijar cuello</button></div>
   <div class="r">Tamaño <input type="range" id="size" min="0.2" max="4" step="0.01"></div>
   <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
@@ -56,33 +59,33 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r"><label class="f">Fondo guía<input type="file" id="guide" accept="image/*"></label><button id="noguide">Quitar guía</button></div>
   <div class="r"><label class="f">Guion de toda la escena<input type="file" id="scr" accept=".txt,.srt"></label><button id="noscr">Quitar poses</button></div>
   <div class="r"><button id="new">Proyecto nuevo</button><button id="psave">💾 Guardar proyecto</button><label class="f">Abrir proyecto<input type="file" id="popen" accept=".json"></label></div>
-  <small>Imágenes: nombre_cabeza_2_normal_AA.png (1 frente, 2 3/4), nombre_cuerpo_sentado.png y nombre_mano_celular.png.</small>
+  <small>Imágenes: nombre_cabeza_2_normal_AA.png (1 frente, 2 3/4), nombre_cuerpo_sentado_1.png, nombre_cuerpo_parado_1.png y, si hace falta, nombre_mano_sentado_1.png.</small>
  </section>
 </div>
 </main>
 <script>
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
-const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(['normal']),neck:{},head:.38,vibN:3,vibV:5,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,vibN:3,vibV:5,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
 // Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
-const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'normal',view:'lado',vis:i<2,think:false,clip:null});
+const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'sentado_1',view:'lado',vis:i<2,think:false,clip:null});
 let L={order:[0,1,2,3,4],ch:C.map((_,i)=>st(i))},sel=0,cuts=[],plans=[],guide=null,guideSrc=null;
 let playing=false,t=0,t0=0,nodes=[],last=-1,rec=null,recDest=AC.createMediaStreamDestination();
 const copy=o=>JSON.parse(JSON.stringify(o));
-const POSES='normal cejaalzada serio advirtiendo analizando sorprendido explicando senalando error celular idea aprobando desaprobando dudando desconcertado sospechando celebrando decepcionado triste enojado'.split(' ');
+const POSES='normal feliz serio sospechando decepcionado enojado sorprendido cejaalzada fastidiado picaro confundido triste nervioso conmovido'.split(' ');
 const slug=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
-const BODIES='normal sentado parado levantando senalando brazos celular'.split(' ');
+let post='sentado',gal=false;
 let mem={},lastN=1,fixing=false,script=[],ready=false,timer;
 async function loadAssets(c){
  const n=slug(c.name),all=[...script,...c.sync];
  const get=async(file,k)=>{if(c.src[k])return true;const i=await img(`assets/${n}_${file}.png`);if(i&&slug(c.name)===n)c.imgs[k]=i;return !!i};
- const faces=new Set([...POSES,'escuchando',...all.map(e=>e.pose).filter(Boolean)]),bodies=new Set([...BODIES,...all.map(e=>e.body).filter(Boolean)]);
+ const faces=new Set([...POSES,...all.map(e=>e.pose).filter(Boolean)]);
  await Promise.all([...[...faces].flatMap(p=>[1,2].map(async v=>{
    const one=q=>get(`cabeza_${v}_${p}_${q}`,`h_${p}_${q.toLowerCase()}_${v===1?'frente':'lado'}`);
    if(await one('AA')){c.poses.add(p);await Promise.all(['AB','BA','BB'].map(one))}
   })),
-  ...[...bodies].map(async b=>{if(await get(`cuerpo_${b}`,`b_${b}`)){c.bodies.add(b);await get(`mano_${b}`,`m_${b}`)}})]);
+  ...['sentado','parado'].map(async p=>{for(let k=1;await get(`cuerpo_${p}_${k}`,`b_${p}_${k}`);k++){c.bodies.add(`${p}_${k}`);await get(`mano_${p}_${k}`,`m_${p}_${k}`)}})]);
 }
 function rebuild(){
  C.forEach(c=>c.tl=[...c.sync]);
@@ -101,7 +104,7 @@ const img=src=>new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.onerror=(
 async function addImg(c,name,data){
  const f=name.toLowerCase();let m,k,set,item;
  if(m=f.match(/cabeza_([12])_([a-z0-9]+)_(aa|ab|ba|bb)\.\w+$/)){k=`h_${m[2]}_${m[3]}_${m[1]==='1'?'frente':'lado'}`;set=c.poses;item=m[2]}
- else if(m=f.match(/(cuerpo|mano)_([a-z0-9]+)\.\w+$/)){k=(m[1]==='cuerpo'?'b_':'m_')+m[2];if(m[1]==='cuerpo'){set=c.bodies;item=m[2]}}
+ else if(m=f.match(/(cuerpo|mano)_((?:sentado|parado)_\d+)\.\w+$/)){k=(m[1]==='cuerpo'?'b_':'m_')+m[2];if(m[1]==='cuerpo'){set=c.bodies;item=m[2]}}
  else return false;
  const i=await img(data);if(!i)return false;
  c.imgs[k]=i;c.src[k]=[name,data];if(set)set.add(item);return true;
@@ -122,8 +125,8 @@ function parseSync(txt){
   else{const tag=l.match(/\[(.*?)\]/);if(pend===null||!tag)continue;time=pend;rest=tag[1]}
   const w=rest.split(/[\s:,]+/).filter(Boolean).map(slug);
   const who=w.find(x=>C.some(c=>slug(c.name)===x));
-  const[pose,body]=w.filter(x=>x!==who&&x!=='v'&&x!=='n');
-  if(pose||body)out.push({time,who,pose,body,boost:w.includes('v')});
+  const[pose]=w.filter(x=>x!==who&&x!=='v'&&x!=='n');
+  if(pose)out.push({time,who,pose,boost:w.includes('v')});
  }
  return out.sort((a,b)=>a.time-b.time);
 }
@@ -139,12 +142,11 @@ function draw(now){
  for(const i of L.order){
   const c=C[i],s=L.ch[i];s.box=s.bb=null;
   if(!s.vis||(!c.buf&&!Object.keys(c.imgs).length&&rec))continue;
-  const past=playing?c.tl.filter(e=>e.time<=t):[],lastOf=k=>past.filter(e=>e[k]).pop();
+  const past=playing?c.tl.filter(e=>e.time<=t):[];
   const talk=talking(c),mouth=talk&&!s.think,sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
-  const sp=lastOf('pose'),sb=lastOf('body');
+  const sp=past.filter(e=>e.pose).pop();
   let face=sp?sp.pose:s.pose;
-  if(!c.tl.length&&!talk&&face==='normal'&&c.poses.has('escuchando'))face='escuchando';
-  const body=sb?sb.body:s.body,bk=c.imgs['b_'+body]?body:c.imgs.b_normal?'normal':[...c.bodies].find(b=>c.imgs['b_'+b])||body;
+  const body=s.body,bk=c.imgs['b_'+body]?body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||body;
   const v=(blink?'b':'a')+(mouth?'a':'b'),other=s.view==='lado'?'frente':'lado';
   const get=(p,w)=>c.imgs[`h_${p}_${v}_${w}`];
   const head=get(face,s.view)||get(face,other)||get('normal',s.view)||get('normal',other);
@@ -207,13 +209,22 @@ const GEO=['x','y','s','flip','view','vis','clip'];
 function remember(){if(L.key)mem[L.key]={order:[...L.order],ch:L.ch.map(s=>copy(Object.fromEntries(GEO.map(k=>[k,s[k]]))))}}
 const geo=()=>{remember();changed()};
 const changed=()=>{if(playing&&!rec)addCut();else ui()};
+function gallery(){
+ const c=C[sel],box=$('gal');box.innerHTML='';$('bodies').className=gal?'on':'';
+ if(!gal)return;
+ for(const p of['sentado','parado'])btn(box,p==='sentado'?'Sentado':'Parado',()=>{post=p;ui()},post===p);
+ const grid=document.createElement('div');grid.className='grid';box.append(grid);
+ const list=[...c.bodies].filter(b=>b.startsWith(post+'_')&&c.imgs['b_'+b]).sort((a,b)=>a.split('_')[1]-b.split('_')[1]);
+ if(!list.length)grid.textContent='No hay cuerpos de este tipo. Revisa los nombres en assets.';
+ for(const b of list){const x=document.createElement('button'),i=new Image();i.src=c.imgs['b_'+b].src;x.append(i,b.split('_')[1]);x.className=L.ch[sel].body===b?'on':'';x.onclick=()=>edit('body',b);grid.append(x)}
+}
 function btn(box,text,fn,on){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(on)b.className='on';box.append(b)}
 function ui(){
  const c=C[sel],s=L.ch[sel];
  $('tabs').innerHTML='';C.forEach((x,i)=>btn($('tabs'),x.name,()=>{sel=i;ui()},i===sel));
  $('name').value=c.name;$('size').value=s.s;$('sens').value=c.sens;$('view').value=s.view;
  $('pose').innerHTML='';[...c.poses].forEach(p=>$('pose').add(new Option(p,p)));$('pose').value=s.pose;
- $('body').innerHTML='';[...c.bodies].forEach(p=>$('body').add(new Option(p,p)));$('body').value=s.body;
+ gallery();
  $('head').value=c.head;
  $('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
  for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
@@ -241,7 +252,7 @@ function template(n){
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>template(+b.dataset.t));
 const edit=(k,v)=>{L.ch[sel][k]=v;GEO.includes(k)?geo():changed()};
 $('pose').onchange=e=>edit('pose',e.target.value);
-$('body').onchange=e=>edit('body',e.target.value);
+$('bodies').onclick=()=>{gal=!gal;post=L.ch[sel].body.startsWith('parado')?'parado':'sentado';ui()};
 $('head').oninput=e=>{C[sel].head=+e.target.value;autosave()};
 function labels(){$('vnt').textContent=$('vn').value+' px';$('vvt').textContent=$('vv').value+' px';$('bdt').textContent=$('bdur').value+' ms'}
 for(const[id,k]of[['vn','vibN'],['vv','vibV']])$(id).oninput=e=>{C[sel][k]=+e.target.value;labels();autosave()};
@@ -254,7 +265,7 @@ $('reset').onclick=()=>{if(!L.key)return;delete mem[L.key];template(+L.key[0])};
 for(const k of['vis','flip','think'])$(k).onclick=()=>edit(k,!L.ch[sel][k]);
 $('front').onclick=()=>{L.order=L.order.filter(i=>i!==sel).concat(sel);geo()};
 $('sens').oninput=e=>{C[sel].sens=+e.target.value;autosave()};
-$('name').onchange=async e=>{const c=C[sel];c.name=e.target.value;c.imgs={};c.poses=new Set(['normal']);c.bodies=new Set(['normal']);for(const[n,u]of Object.values(c.src))await addImg(c,n,u);rebuild();await loadAssets(c);ui()};
+$('name').onchange=async e=>{const c=C[sel];c.name=e.target.value;c.imgs={};c.poses=new Set(['normal']);c.bodies=new Set();for(const[n,u]of Object.values(c.src))await addImg(c,n,u);rebuild();await loadAssets(c);ui()};
 $('imgs').onchange=async e=>{const c=C[sel];let bad=0;for(const f of e.target.files)if(!await addImg(c,f.name,await read(f)))bad++;L.ch[sel].vis=true;e.target.value='';ui();if(bad)alert(bad+' archivos no se cargaron. Nómbralos como bayron_cabeza_2_normal_AA.png')};
 $('aud').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(playing)halt();try{await addAudio(C[sel],await read(f));rebuild()}catch{alert('No pude leer ese audio. Expórtalo como WAV o MP3.')}ui()};
 $('syn').onchange=async e=>{const f=e.target.files[0];if(f){C[sel].sync=parseSync(await f.text()).map(x=>({...x,who:undefined}));rebuild();await loadAssets(C[sel])}e.target.value='';ui()};
