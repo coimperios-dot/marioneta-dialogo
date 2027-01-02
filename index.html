@@ -15,7 +15,10 @@ section{background:var(--p);padding:10px;border-radius:8px;margin-bottom:10px}
 h2{font-size:14px;margin:0 0 8px;color:var(--a)}
 button,select,input[type=text],.f{background:var(--l);color:var(--t);border:0;border-radius:6px;padding:7px 9px;font:inherit;cursor:pointer}
 input[type=number]{background:var(--l);color:var(--t);border:0;border-radius:6px;padding:7px;font:inherit}
-#kfbtn.on{background:#4aa8ff}
+#kfcara.on{background:#5bd0ff}
+#kfcuerpo.on{background:#a66bff;color:#fff}
+.kcara{border-left:6px solid #5bd0ff}
+.kcuerpo{border-left:6px solid #a66bff}
 button.on{background:var(--a);color:#171a2b;font-weight:700}
 .f input{display:none}
 .r{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
@@ -33,9 +36,9 @@ small{opacity:.7;display:block;line-height:1.4}
 <div>
  <div class="vista"><canvas id="cv"></canvas><canvas id="ov"></canvas></div>
  <section>
-  <div class="r"><button id="play">▶ Reproducir</button><button id="stop">⏹ Inicio</button><input type="range" id="seek" min="0" max="1" step="0.01" value="0"><span id="time">0.0 s</span></div>
+  <div class="r"><button id="play">▶ Reproducir</button><button id="stop">⏹ Inicio</button><input type="range" id="seek" min="0" max="1" step="0.01" value="0"><span id="time">0:00.0</span></div>
   <div id="vozbox" hidden><canvas id="voz"></canvas><div class="r">Barra de voz: ver <select id="zoom"><option value="0">todo</option><option value="30">30 s</option><option value="10">10 s</option></select></div></div>
-  <div class="r"><button id="kfbtn">⏺ Iniciar keyframe</button>Duración <input type="number" id="kfdur" min="0.1" step="0.1" value="1" style="width:70px"> s</div>
+  <div class="r"><button id="kfcara">⏺ Keyframe cara</button><button id="kfcuerpo">⏺ Keyframe cuerpo</button>Duración <input type="number" id="kfdur" min="0.1" step="0.1" value="1" style="width:70px"> s</div>
   <small id="kfmsg"></small>
   <div class="r" id="kfs"></div>
   <div class="r"><button id="cut">✂️ Cortar aquí</button><button id="exp">⏺ Exportar video</button></div>
@@ -93,49 +96,81 @@ small{opacity:.7;display:block;line-height:1.4}
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
 const nuevaGuia=()=>({ceb:true,act:false,cabeza:true,cuerpo:true,m:{}});
-const mk=(i,n)=>({name:n,guias:nuevaGuia(),imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,bsize:{},hsize:{},hoff:{},vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],kf:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+const mk=(i,n)=>({name:n,guias:nuevaGuia(),imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,bsize:{},hsize:{},hoff:{},vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],cara:[],cuerpo:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
 // Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
 const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'sentado_1',view:'lado',vis:i<2,think:false,clip:null});
 let L={order:[0,1,2,3,4],ch:C.map((_,i)=>st(i))},sel=0,cuts=[],plans=[],guide=null,guideSrc=null;
-// keyframes: poses grabadas a mano que mandan sobre el guion
-let draft=null,ksel=null;
-const kfAt=i=>draft&&draft.i===i?draft:C[i].kf.find(k=>t>=k.a&&t<k.b);
-// guarda un keyframe y recorta los que se pisen con él
-function commit(i,k){
+// tiempo legible: m:ss o h:mm:ss (dec = decimales de los segundos)
+function reloj(x,dec=1){
+ const f=10**dec,n=Math.round(x*f)/f,h=Math.floor(n/3600),m=Math.floor(n%3600/60),ss=(n%60).toFixed(dec).padStart(dec?dec+3:2,'0');
+ return h?`${h}:${String(m).padStart(2,'0')}:${ss}`:`${m}:${ss}`;
+}
+function showTime(){$('time').textContent=`${reloj(t)} / ${reloj(dur())} (${t.toFixed(1)} s)`}
+// keyframes: dos pistas independientes (cara y cuerpo) que mandan sobre el guion
+const TIPOS=['cara','cuerpo'],CAMPOS={cara:['face','view'],cuerpo:['body']},KCOLOR={cara:'#5bd0ff',cuerpo:'#a66bff'};
+let draft={cara:null,cuerpo:null},ksel=null;
+const kfAt=(i,tipo)=>draft[tipo]&&draft[tipo].i===i?draft[tipo]:C[i][tipo].find(k=>t>=k.a&&t<k.b);
+const datos=(tipo,k)=>Object.fromEntries(CAMPOS[tipo].map(f=>[f,k[f]]));
+// guarda un keyframe y recorta los de su misma pista que se pisen con él
+function commit(i,tipo,k){
  const c=C[i],out=[];
- for(const o of c.kf){
+ for(const o of c[tipo]){
   if(o.b<=k.a||o.a>=k.b){out.push(o);continue}
   if(k.a-o.a>.05)out.push({...o,b:k.a});
   if(o.b-k.b>.05)out.push({...o,a:k.b});
  }
- const n={a:k.a,b:k.b,face:k.face,body:k.body,view:k.view};
- c.kf=[...out,n].sort((x,y)=>x.a-y.a);return n;
+ const n={a:k.a,b:k.b,...datos(tipo,k)};
+ c[tipo]=[...out,n].sort((x,y)=>x.a-y.a);return n;
 }
-function startKf(){
+function startKf(tipo){
  if(!dur())return alert('Carga al menos un audio.');
- const{body,face,view}=current();
- ksel=null;draft={i:sel,a:t,face,body,view};L.ch[sel].vis=true;ui();
+ ksel=null;draft[tipo]={i:sel,a:t,...datos(tipo,current())};L.ch[sel].vis=true;ui();
 }
-function endKf(){
- if(!draft)return;
+function endKf(tipo){
+ const d=draft[tipo];if(!d)return;
  // si el tiempo avanzó, termina aquí; si no, usa la duración escrita
- const b=t-draft.a>.05?t:draft.a+Math.max(.1,+$('kfdur').value||1);
- ksel=commit(draft.i,{...draft,b});draft=null;$('kfdur').value=(ksel.b-ksel.a).toFixed(1);ui();
+ const b=t-d.a>.05?t:d.a+Math.max(.1,+$('kfdur').value||1);
+ ksel={tipo,i:d.i,k:commit(d.i,tipo,{...d,b})};draft[tipo]=null;$('kfdur').value=(b-d.a).toFixed(1);ui();
 }
-function kfPose(key,v){
+function kfPose(tipo,key,v){
  // cambiar de pose mientras suena cierra el tramo anterior y abre otro
- if(playing&&draft[key]!==v&&t-draft.a>.15){commit(draft.i,{...draft,b:t});draft={...draft,a:t}}
- draft[key]=v;ui();
+ let d=draft[tipo];
+ if(playing&&d[key]!==v&&t-d.a>.15){commit(d.i,tipo,{...d,b:t});d=draft[tipo]={...d,a:t}}
+ d[key]=v;ui();
 }
 function kfUI(){
- $('kfbtn').textContent=draft?'⏹ Terminar keyframe':'⏺ Iniciar keyframe';$('kfbtn').className=draft?'on':'';
- $('kfmsg').textContent=draft?`Grabando a ${C[draft.i].name} desde ${draft.a.toFixed(1)} s. Elige cara, vista o cuerpo y pulsa “Terminar keyframe”.`:'';
- const box=$('kfs');box.innerHTML='';
- for(const k of C[sel].kf){
-  btn(box,`◆ ${k.a.toFixed(1)}–${k.b.toFixed(1)} s ${k.face}`,()=>{ksel=k;$('kfdur').value=(k.b-k.a).toFixed(1);seek(k.a)},k===ksel);
-  btn(box,'×',()=>{C[sel].kf=C[sel].kf.filter(o=>o!==k);if(ksel===k)ksel=null;ui()});
+ const msg=[];
+ for(const tipo of TIPOS){
+  const d=draft[tipo],b=$('kf'+tipo);
+  b.textContent=d?`⏹ Terminar ${tipo}`:`⏺ Keyframe ${tipo}`;b.className=d?'on':'';
+  if(d)msg.push(`Grabando ${tipo} de ${C[d.i].name} desde ${reloj(d.a)}.`);
  }
+ $('kfmsg').textContent=msg.join(' ');
+ const box=$('kfs');box.innerHTML='';
+ for(const tipo of TIPOS){
+  const row=document.createElement('div');row.className='r';row.style.width='100%';box.append(row);
+  for(const k of C[sel][tipo]){
+   btn(row,`${tipo==='cara'?k.face:k.body} ${reloj(k.a)}–${reloj(k.b)}`,()=>{ksel={tipo,i:sel,k};$('kfdur').value=(k.b-k.a).toFixed(1);seek(k.a)},ksel&&ksel.k===k);
+   row.lastChild.classList.add('k'+tipo);
+   btn(row,'×',()=>{C[sel][tipo]=C[sel][tipo].filter(o=>o!==k);ksel=null;ui()});
+  }
+ }
+}
+// pistas de la barra: bloque de color con una marca blanca donde empieza y donde acaba
+function pistas(q,c,i,y,px,L0,W){
+ TIPOS.forEach((tipo,n)=>{
+  const yy=y+20+n*13,d=draft[tipo];
+  q.fillStyle='#262c4d';q.fillRect(L0,yy,W-L0,11);
+  q.font='10px system-ui';q.fillStyle=KCOLOR[tipo];q.fillText(tipo,L0-40,yy+6);
+  for(const k of[...c[tipo],...(d&&d.i===i?[{...d,b:Math.max(t,d.a+.1)}]:[])]){
+   const a=px(k.a),b=px(k.b),x0=Math.max(L0,a),x1=Math.min(W,b);if(x1<=x0)continue;
+   q.fillStyle=KCOLOR[tipo];q.fillRect(x0,yy,x1-x0,11);
+   if(x1-x0>30){q.save();q.beginPath();q.rect(x0,yy,x1-x0-2,11);q.clip();q.fillStyle='#11142a';q.fillText(tipo==='cara'?k.face:k.body,x0+5,yy+6);q.restore()}
+   q.fillStyle='#fff';if(a>=L0)q.fillRect(x0,yy-2,2,15);if(b<=W)q.fillRect(x1-2,yy-2,2,15);
+  }
+ });
+ q.font='12px system-ui';
 }
 let playing=false,t=0,t0=0,nodes=[],last=-1,rec=null,recDest=AC.createMediaStreamDestination();
 const copy=o=>JSON.parse(JSON.stringify(o));
@@ -216,11 +251,11 @@ function outline(x0,y0,x1,y1,paint){
 function voices(){
  const list=C.map((c,i)=>[c,i]).filter(([c])=>c.env);$('vozbox').hidden=!list.length;
  if(!list.length)return;
- const v=$('voz'),W=v.clientWidth,H=list.length*22;if(v.width!==W||v.height!==H){v.width=W;v.height=H}
- const q=v.getContext('2d'),D=dur(),span=Math.min(+$('zoom').value||D,D),from=Math.max(0,Math.min(t-span/2,D-span)),L0=90,px=x=>L0+(x-from)/span*(W-L0);
+ const v=$('voz'),W=v.clientWidth,H=18+list.length*48;if(v.width!==W||v.height!==H){v.width=W;v.height=H}
+ const q=v.getContext('2d'),D=dur(),span=Math.min(+$('zoom').value||D,D),from=Math.max(0,Math.min(t-span/2,D-span)),L0=Math.min(110,W*.28),px=x=>L0+(x-from)/span*(W-L0);
  v.view={from,span,L0};q.clearRect(0,0,W,H);q.font='12px system-ui';q.textBaseline='middle';
  list.forEach(([c,i],row)=>{
-  const y=row*22,th=c.peak*(101-c.sens)/400;
+  const y=18+row*48,th=c.peak*(101-c.sens)/400;
   q.fillStyle=i===sel?'#ffcf33':'#eef0fa';q.fillText(c.name.slice(0,12),4,y+11);
   q.fillStyle=i===sel?'#ffcf33':'#4fd1a5';
   for(let x=L0;x<W;x++){
@@ -228,12 +263,11 @@ function voices(){
    for(let k=Math.max(0,a-4);k<b&&k<c.env.length;k++)if(c.env[k]>th){q.fillRect(x,y+3,1,16);break}
   }
  });
- list.forEach(([c,i],row)=>{
-  for(const k of[...c.kf,...(draft&&draft.i===i?[{a:draft.a,b:Math.max(t,draft.a+.1)}]:[])]){
-   const x0=Math.max(L0,px(k.a)),x1=Math.min(W,px(k.b));
-   if(x1>x0){q.fillStyle='#4aa8ff';q.fillRect(x0,row*22+18,x1-x0,4)}
-  }
- });
+ list.forEach(([c,i],row)=>pistas(q,c,i,18+row*48,px,L0,W));
+ // regla: marcas en m:ss u h:mm:ss, separadas según el espacio
+ const paso=[1,2,5,10,15,30,60,120,300,600,900,1800,3600].find(p=>p/span*(W-L0)>=55)||7200;
+ q.fillStyle='#aab0d6';q.font='11px system-ui';
+ for(let x=Math.ceil(from/paso)*paso;x<=from+span;x+=paso){q.fillRect(px(x),12,1,5);q.fillText(reloj(x,0),px(x)+3,8)}
  q.fillStyle='#ff5c7a';for(const k of cuts)if(k.t>=from&&k.t<=from+span)q.fillRect(px(k.t),0,2,H);
  q.fillStyle='#fff';q.fillRect(px(t),0,2,H);
 }
@@ -262,9 +296,9 @@ function draw(now){
   const past=playing?c.tl.filter(e=>e.time<=t):[];
   const talk=talking(c),mouth=talk&&!s.think&&mouthOpen(c),sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
   const sp=past.filter(e=>e.pose).pop();
-  const kf=kfAt(i); // el keyframe manda sobre el guion
-  let face=kf?kf.face:sp?sp.pose:s.pose;
-  const body=kf?kf.body:s.body,view=kf?kf.view:s.view,bk=c.imgs['b_'+body]?body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||body;
+  const kc=kfAt(i,'cara'),kb=kfAt(i,'cuerpo'); // los keyframes mandan
+  let face=kc?kc.face:sp?sp.pose:s.pose;
+  const body=kb?kb.body:s.body,view=kc?kc.view:s.view,bk=c.imgs['b_'+body]?body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||body;
   // transición: el personaje se estira, cambia de imagen en el punto más alto y baja
   const want={face,body:bk,view},sig=JSON.stringify([s.x,s.y,s.s,s.flip,s.clip]),ms=+$('tms').value;
   const dif=(a,b)=>a.face!==b.face||a.body!==b.body||a.view!==b.view;
@@ -413,7 +447,7 @@ function frame(now){
   t=AC.currentTime-t0;
   if(t>=dur()){t=dur();halt()}
   else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);ui()}}}
-  $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';
+  $('seek').value=t;showTime();
  }
  draw(now);guias();voices();requestAnimationFrame(frame);
 }
@@ -436,7 +470,7 @@ function seek(v){
  C.forEach(c=>c.tr=null);
  const was=playing;if(was)halt();
  t=Number(v);const k=cutAt(t);if(k>=0)L=copy(cuts[k].L);
- $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';ui();if(was)play();
+ $('seek').value=t;showTime();ui();if(was)play();
 }
 function addCut(){
  const L2=copy(L);L2.ch.forEach(s=>{delete s.box;delete s.bb;delete s.hb;delete s.ref});
@@ -456,7 +490,7 @@ function gallery(){
  const grid=document.createElement('div');grid.className='grid';box.append(grid);
  const list=[...c.bodies].filter(b=>b.startsWith(post+'_')&&c.imgs['b_'+b]).sort((a,b)=>a.split('_')[1]-b.split('_')[1]);
  if(!list.length)grid.textContent='No hay cuerpos de este tipo. Revisa los nombres en assets.';
- for(const b of list){const x=document.createElement('button'),i=new Image();i.src=c.imgs['b_'+b].src;x.append(i,b.split('_')[1]);x.className=(draft&&draft.i===sel?draft.body:L.ch[sel].body)===b?'on':'';x.onclick=()=>edit('body',b);grid.append(x)}
+ for(const b of list){const x=document.createElement('button'),i=new Image();i.src=c.imgs['b_'+b].src;x.append(i,b.split('_')[1]);x.className=(draft.cuerpo&&draft.cuerpo.i===sel?draft.cuerpo.body:L.ch[sel].body)===b?'on':'';x.onclick=()=>edit('body',b);grid.append(x)}
 }
 function btn(box,text,fn,on){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(on)b.className='on';box.append(b)}
 function ui(){
@@ -464,15 +498,15 @@ function ui(){
  $('tabs').innerHTML='';C.forEach((x,i)=>btn($('tabs'),x.name,()=>{sel=i;ui()},i===sel));
  $('name').value=c.name;$('size').value=s.s;$('sens').value=c.sens;$('view').value=s.view;
  $('pose').innerHTML='';[...c.poses].forEach(p=>$('pose').add(new Option(p,p)));$('pose').value=s.pose;
- const d=draft&&draft.i===sel?draft:null;if(d){$('pose').value=d.face;$('view').value=d.view}
+ const d=draft.cara&&draft.cara.i===sel?draft.cara:null;if(d){$('pose').value=d.face;$('view').value=d.view}
  kfUI();gallery();guiasUI();
  $('head').value=c.head;fitUI();
  $('mo').value=c.mOpen;$('mc').value=c.mClosed;$('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
  for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
- $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.`;
- $('cuts').innerHTML='';cuts.forEach((k,i)=>{btn($('cuts'),k.t.toFixed(1)+' s',()=>seek(k.t),i===cutAt(t));btn($('cuts'),'×',()=>{cuts.splice(i,1);last=-1;ui()})});
+ $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+reloj(c.buf.duration):'Sin audio'}. ${c.tl.length} cambios de pose.`;
+ $('cuts').innerHTML='';cuts.forEach((k,i)=>{btn($('cuts'),reloj(k.t),()=>seek(k.t),i===cutAt(t));btn($('cuts'),'×',()=>{cuts.splice(i,1);last=-1;ui()})});
  $('plans').innerHTML='';plans.forEach(p=>btn($('plans'),p.name,()=>{L=copy(p.L);changed()}));
- $('seek').max=dur()||1;
+ $('seek').max=dur()||1;showTime();
  autosave();
 }
 function template(n){
@@ -492,14 +526,16 @@ function template(n){
 }
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>template(+b.dataset.t));
 const edit=(k,v)=>{
- if(draft&&draft.i===sel&&['pose','body','view'].includes(k))return kfPose(k==='pose'?'face':k,v);
+ const tipo=k==='body'?'cuerpo':k==='pose'||k==='view'?'cara':null;
+ if(tipo&&draft[tipo]&&draft[tipo].i===sel)return kfPose(tipo,k==='pose'?'face':k,v);
  L.ch[sel][k]=v;GEO.includes(k)?geo():changed()};
 $('pose').onchange=e=>edit('pose',e.target.value);
-$('kfbtn').onclick=e=>{e.target.blur();if(!rec)draft?endKf():startKf()};
+for(const tipo of TIPOS)$('kf'+tipo).onclick=e=>{e.target.blur();if(!rec)draft[tipo]?endKf(tipo):startKf(tipo)};
 $('kfdur').onchange=e=>{
- if(draft||!ksel||!C[sel].kf.includes(ksel))return;
- const b=ksel.a+Math.max(.1,+e.target.value||1);
- C[sel].kf=C[sel].kf.filter(o=>o!==ksel);ksel=commit(sel,{...ksel,b});ui();
+ if(!ksel||draft.cara||draft.cuerpo)return;
+ const{tipo,i,k}=ksel;if(!C[i][tipo].includes(k))return;
+ const b=k.a+Math.max(.1,+e.target.value||1);
+ C[i][tipo]=C[i][tipo].filter(o=>o!==k);ksel={tipo,i,k:commit(i,tipo,{...k,b})};ui();
 };
 $('bodies').onclick=()=>{gal=!gal;post=L.ch[sel].body.startsWith('parado')?'parado':'sentado';ui()};
 $('head').oninput=e=>{C[sel].head=+e.target.value;autosave()};
@@ -536,7 +572,7 @@ $('exp').onclick=async()=>{
  if(rec)return halt();
  const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
  if(!type)return alert('Este navegador no puede exportar. Prueba con Chrome en computador.');
- if(playing)halt();endKf();await AC.resume();seek(0);
+ if(playing)halt();TIPOS.forEach(endKf);await AC.resume();seek(0);
  const stream=cv.captureStream(30);recDest.stream.getAudioTracks().forEach(a=>stream.addTrack(a));
  const parts=[],r=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6});
  r.ondataavailable=e=>parts.push(e.data);
@@ -544,7 +580,7 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,guias:c.guias,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,kf:c.kf,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,'todo','alto'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
+const pack=()=>({chars:C.map(c=>({name:c.name,guias:c.guias,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,cara:c.cara,cuerpo:c.cuerpo,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,'todo','alto'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
 async function unpack(p){
  const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;let tv=p.trans||[360,8,'todo','alto'];
  // proyectos antiguos con los valores de fábrica pasan a los nuevos
@@ -552,8 +588,8 @@ async function unpack(p){
  // proyectos guardados antes del salto alto: se duplica su altura
  if(tv[3]!=='alto')tv=[tv[0],tv[1]*2];
  [$('tms').value,$('tpow').value]=tv;tlabels();
- for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;if(d.guias&&d.guias.m)c.guias=d.guias;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;c.kf=d.kf||[];for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
- C=list;draft=ksel=null;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
+ for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;if(d.guias&&d.guias.m)c.guias=d.guias;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;c.cara=d.cara||(d.kf||[]).map(k=>({a:k.a,b:k.b,face:k.face,view:k.view}));c.cuerpo=d.cuerpo||(d.kf||[]).map(k=>({a:k.a,b:k.b,body:k.body}));for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
+ C=list;draft={cara:null,cuerpo:null};ksel=null;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
 }
 function db(mode,fn){return new Promise((ok,no)=>{const q=indexedDB.open('estudio_marionetas_v3',1);q.onupgradeneeded=()=>q.result.createObjectStore('p');q.onerror=no;q.onsuccess=()=>{const x=q.result.transaction('p',mode),res=fn(x.objectStore('p'));x.oncomplete=()=>{q.result.close();ok(res.result)};x.onerror=x.onabort=no}})}
@@ -581,7 +617,7 @@ cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e),s=L.ch[sel];if(drag.p){ar
 cv.onpointerup=cv.onpointercancel=()=>{if(drag&&(drag.neck||drag.p))autosave();else if(drag&&drag.moved)geo();drag=null};
 // qué cara y cuerpo se están viendo del personaje elegido
 function current(){
- const c=C[sel],s=L.ch[sel],n=(playing||kfAt(sel))&&c.now;
+ const c=C[sel],s=L.ch[sel],n=(playing||kfAt(sel,'cara')||kfAt(sel,'cuerpo'))&&c.now;
  const body=n?n.body:c.imgs['b_'+s.body]?s.body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||s.body;
  const face=n?n.face:s.pose,view=n?n.view:s.view;
  return{c,body,face,view,fk:face+'_'+view};
