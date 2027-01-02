@@ -64,8 +64,8 @@ small{opacity:.7;display:block;line-height:1.4}
  </section>
  <section><h2>Escena</h2>
   <div class="r"><label><input type="checkbox" id="bon"> Borde exterior</label><input type="color" id="bcol" value="#ffffff"><input type="range" id="bw" min="1" max="25" value="6"><span id="bwt">6 px</span></div>
-  <div class="r">Transición <input type="range" id="tms" min="0" max="400" step="10" value="160"><span id="tmst">160 ms</span></div>
-  <div class="r">Fuerza del salto <input type="range" id="tpow" min="0" max="15" step="0.5" value="5"><span id="tpowt">5 %</span></div>
+  <div class="r">Transición <input type="range" id="tms" min="0" max="900" step="10" value="360"><span id="tmst">360 ms</span></div>
+  <div class="r">Fuerza del salto <input type="range" id="tpow" min="0" max="15" step="0.5" value="4"><span id="tpowt">4 %</span></div>
   <div class="r">Al cambiar solo la cara, salta <select id="tmode"><option value="cabeza">la cabeza</option><option value="todo">todo el personaje</option></select></div>
   <div class="r">Duración del parpadeo <input type="range" id="bdur" min="50" max="500" step="10" value="130"><span id="bdt"></span></div>
   <div class="r">Formato <select id="fmt"><option value="1280x720">Horizontal</option><option value="720x1280">Vertical</option></select> Fondo <input type="color" id="color" value="#00ff00"></div>
@@ -184,6 +184,16 @@ function mouthOpen(c){
  for(;i>=0&&quiet<5;i--){if(c.env[i]>th){start=i;quiet=0}else quiet++}
  return (Math.max(0,t-start/60)*1000)%(c.mOpen+c.mClosed)<c.mOpen;
 }
+// aceleración y frenado: pasos cortos, luego largos y rápidos, y al final cada vez más cortos
+const suave=u=>u*u*u*(u*(u*6-15)+10);
+// altura del salto (0 a 1): sube acelerando y frenando, y baja igual
+const salto=p=>suave(p<.5?2*p:2-2*p);
+// a mayor distancia, más tiempo (ms es la duración de un salto de referencia)
+function duracion(ms,c,s,a,b){
+ const soloCabeza=$('tmode').value==='cabeza'&&a.body===b.body&&a.view===b.view;
+ const dist=$('tpow').value/100*s.s*(soloCabeza?c.head:1);
+ return ms*Math.min(1.4,Math.max(.7,Math.sqrt(dist/.025)));
+}
 function draw(now){
  const W=cv.width,H=cv.height;
  g.fillStyle=$('color').value;g.fillRect(0,0,W,H);
@@ -200,10 +210,16 @@ function draw(now){
   const want={face,body:bk,view:s.view},sig=JSON.stringify([s.x,s.y,s.s,s.flip,s.clip]),ms=+$('tms').value;
   const dif=(a,b)=>a.face!==b.face||a.body!==b.body||a.view!==b.view;
   let tr=c.tr;
-  if(!tr||tr.sig!==sig||!ms)tr=c.tr={sig,old:want,cur:want,start:-1e9};
-  else if(dif(tr.cur,want)){if(now-tr.start>=ms/2)tr.old=tr.cur;tr.cur=want;tr.start=now}
-  const p=ms?Math.min(1,(now-tr.start)/ms):1,shown=p<.5?tr.old:tr.cur;
-  const k=p<1?Math.sin(Math.PI*p)*$('tpow').value/100:0;
+  if(!tr||tr.sig!==sig||!ms)tr=c.tr={sig,old:want,cur:want,start:-1e9,d:ms};
+  else if(dif(tr.cur,want)){
+   // si llega otro cambio a mitad del salto, sigue desde la misma altura, sin tirón
+   let q=Math.min(1,(now-tr.start)/tr.d);
+   if(q>=1)q=0;
+   if(q>=.5){tr.old=tr.cur;q=1-q}
+   tr.cur=want;tr.d=duracion(ms,c,s,tr.old,want);tr.start=now-q*tr.d;
+  }
+  const p=ms?Math.min(1,(now-tr.start)/tr.d):1,shown=p<.5?tr.old:tr.cur;
+  const k=p<1?salto(p)*$('tpow').value/100:0;
   const onlyHead=$('tmode').value==='cabeza'&&tr.old.body===tr.cur.body&&tr.old.view===tr.cur.view;
   const kh=onlyHead?k:0,kb=onlyHead?0:k;
   face=shown.face;
@@ -368,9 +384,12 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,$('tmode').value],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
+const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,$('tmode').value,'suave'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
 async function unpack(p){
- const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;[$('tms').value,$('tpow').value,$('tmode').value]=p.trans||[160,5,'cabeza'];tlabels();
+ const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;let tv=p.trans||[360,4,'cabeza'];
+ // proyectos antiguos con los valores de fábrica pasan a los nuevos
+ if(!tv[3]&&tv[0]==160&&tv[1]==5)tv=[360,4,tv[2]];
+ [$('tms').value,$('tpow').value,$('tmode').value]=tv;tlabels();
  for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
