@@ -99,6 +99,7 @@ const POSES='normal feliz serio sospechando decepcionado enojado sorprendido cej
 const slug=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 let post='sentado',gal=false;
 let mem={},lastN=1,fixing=false,script=[],ready=false,timer;
+const finito=n=>Number.isFinite(n);
 async function loadAssets(c){
  const n=slug(c.name),all=[...script,...c.sync];
  const get=async(file,k)=>{if(c.src[k])return true;const i=await img(`assets/${n}_${file}.png`);if(i&&slug(c.name)===n)c.imgs[k]=i;return !!i};
@@ -199,8 +200,8 @@ const suave=u=>u*u*u*(u*(u*6-15)+10);
 const salto=p=>suave(p<.5?2*p:2-2*p);
 // a mayor distancia, más tiempo (ms es la duración de un salto de referencia)
 function duracion(ms,s){
- const dist=$('tpow').value/100*s.s;
- return ms*Math.min(1.4,Math.max(.7,Math.sqrt(dist/.05)));
+ const dist=Math.max(.001,$('tpow').value/100*Math.max(.05,s.s));
+ return Math.max(1,ms*Math.min(1.4,Math.max(.7,Math.sqrt(dist/.05))));
 }
 function draw(now){
  const W=cv.width,H=cv.height;
@@ -222,12 +223,15 @@ function draw(now){
   else if(dif(tr.cur,want)){
    // si llega otro cambio a mitad del salto, sigue desde la misma altura, sin tirón
    let q=Math.min(1,(now-tr.start)/tr.d);
-   if(q>=1)q=0;
+   if(!finito(q)||q>=1)q=0;
    if(q>=.5){tr.old=tr.cur;q=1-q}
    tr.cur=want;tr.d=duracion(ms,s);tr.start=now-q*tr.d;
   }
-  const p=ms?Math.min(1,(now-tr.start)/tr.d):1,shown=p<.5?tr.old:tr.cur;
-  const k=p<1?salto(p)*$('tpow').value/100:0;
+  let p=ms?Math.min(1,(now-tr.start)/tr.d):1;
+  if(!finito(p))p=1;
+  const shown=p<.5?tr.old:tr.cur;
+  let k=p<1?salto(p)*$('tpow').value/100:0;
+  if(!finito(k))k=0;
   face=shown.face;
   const v=(blink?'b':'a')+(mouth?'a':'b'),other=shown.view==='lado'?'frente':'lado';
   const get=(p,w)=>c.imgs[`h_${p}_${v}_${w}`];
@@ -276,24 +280,29 @@ const cebolla=i=>C[i].guias.m[plano()];
 // rectángulo de la pose actual, en el lienzo: sigue al muñeco
 function rectPose(i,p){
  const s=L.ch[i],r=s.ref;if(!r)return null;
- const b=r[p];if(!b)return null;
- const h=s.s*cv.height,w=b[2]*h;
- return[s.x*cv.width+(s.flip?-b[0]:b[0])*h-w/2,s.y*cv.height+b[1]*h,w,b[3]*h];
+ const b=r[p];if(!b||!b.every(finito))return null;
+ const h=s.s*cv.height;
+ if(!finito(h)||h<=0)return null;
+ const w=b[2]*h;
+ const out=[s.x*cv.width+(s.flip?-b[0]:b[0])*h-w/2,s.y*cv.height+b[1]*h,w,b[3]*h];
+ return out.every(finito)?out:null;
 }
 // rectángulo cebolla: fijo en la pantalla (guardado como fracción del lienzo)
 function rectGuia(i,p){
  const g0=C[i].guias,b=cebolla(i);
  if(!L.ch[i].vis||!g0.ceb||!g0[p]||!b||!b[p])return null;
- return[b[p][0]*cv.width,b[p][1]*cv.height,b[p][2]*cv.width,b[p][3]*cv.height];
+ const r=[b[p][0]*cv.width,b[p][1]*cv.height,b[p][2]*cv.width,b[p][3]*cv.height];
+ return r.every(finito)?r:null;
 }
 const aFraccion=([x,y,w,h])=>[x/cv.width,y/cv.height,w/cv.width,h/cv.height];
-function ponerRect(p,r){cebolla(sel)[p]=aFraccion(r)}
+function ponerRect(p,r){const c=cebolla(sel);if(c)c[p]=aFraccion(r)}
 function tomarCebolla(i){
  const rects={};
  for(const p of PARTES){const r=rectPose(i,p);if(r)rects[p]=aFraccion(r)}
  if(Object.keys(rects).length)C[i].guias.m[plano()]=rects;
 }
 function marco(r,color,trazo,grosor,texto,abajo){
+ if(!r||!r.every(finito))return;
  const u=cv.height/720;
  og.setLineDash([]);og.lineWidth=(grosor+2)*u;og.strokeStyle='rgba(0,0,0,.55)';if(trazo[0]<5)og.strokeRect(...r);else{og.strokeStyle='rgba(255,255,255,.85)';og.strokeRect(...r)}
  og.setLineDash(trazo.map(v=>v*u));og.lineWidth=grosor*u;og.strokeStyle=color;og.strokeRect(...r);
@@ -358,14 +367,22 @@ $('gedit').onclick=()=>{
 };
 $('gall').onclick=()=>{C.forEach(c=>{const v=c.guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true});ui()};
 $('gnone').onclick=()=>{C.forEach(c=>{c.guias.ceb=c.guias.act=false});editando=false;ui()};
+// el loop de animación NUNCA debe morir por una excepción en un frame
 function frame(now){
- if(playing){
-  t=AC.currentTime-t0;
-  if(t>=dur()){t=dur();halt()}
-  else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);C.forEach(c=>c.tr=null);ui()}}}
-  $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';
+ try{
+  if(playing){
+   t=AC.currentTime-t0;
+   if(t>=dur()){t=dur();halt()}
+   else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);C.forEach(c=>c.tr=null);ui()}}}
+   $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';
+  }
+  draw(now);guias();voices();
+ }catch(err){
+  // si algo falla, no matamos el loop: reiniciamos transiciones y seguimos
+  console.error(err);
+  C.forEach(c=>c.tr=null);
  }
- draw(now);guias();voices();requestAnimationFrame(frame);
+ requestAnimationFrame(frame);
 }
 const cutAt=x=>cuts.reduce((k,c,i)=>c.t<=x+.001?i:k,-1);
 async function play(){
