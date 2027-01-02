@@ -24,6 +24,8 @@ small{opacity:.7;display:block;line-height:1.4}
 #voz{height:auto;max-height:none;background:#11142a;border-radius:6px;cursor:pointer}
 .vista{position:relative}
 #ov{position:absolute;left:0;top:0;height:100%;background:none;pointer-events:none}
+.aviso{background:#4a2b2b;border:1px solid #ff5c7a;border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.4;color:#ffd7de;margin:6px 0}
+.aviso.oculto{display:none}
 </style>
 </head>
 <body>
@@ -60,11 +62,13 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r">Vibración mayor (V) <input type="range" id="vv" min="0" max="30" step="0.5"><span id="vvt"></span></div>
  </section>
  <section><h2>Cuadros guía (no salen en el video)</h2>
+  <div id="avisoCuadros" class="aviso oculto">⚠️ Si no ves las animaciones de salto entre poses, es porque los <b>cuadros guía están activados</b>. Pulsa <b>"Desactivar cuadros"</b> para apagar toda la lógica de cebollas y recuperar las animaciones.</div>
+  <div class="r"><button id="toggleCuadros">Desactivar cuadros</button></div>
   <div class="r"><label><input type="checkbox" id="gceb"> Cuadro cebolla</label><label><input type="checkbox" id="gact"> Cuadro de pose actual</label></div>
   <div class="r">Mostrar <label><input type="checkbox" id="gcab"> Cabeza</label><label><input type="checkbox" id="gcue"> Cuerpo</label></div>
   <div class="r"><button id="gfit">Tomar cebolla de esta pose</button><button id="gedit">Editar cebolla</button></div>
   <div class="r"><button id="gall">Mostrar todas las cebollas</button><button id="gnone">Ocultar todos los cuadros</button></div>
-  <small>La cebolla queda fija en la pantalla en todas las poses y cortes del plano. Arrastra el muñeco o cambia su tamaño para meterlo dentro. Con "Editar cebolla" activo puedes mover sus cuadros, estirarlos por las esquinas o usar las flechas.</small>
+  <small>La cebolla queda fija en la pantalla en todas las poses y cortes del plano. Arrastra el muñeco o cambia su tamaño para meterlo dentro. Con "Editar cebolla" activo puedes mover sus cuadros, estirarlos por las esquinas o usar las flechas.<br><b>Si los cuadros están activados y no ves las animaciones de salto, desactívalos con el botón de arriba.</b></small>
  </section>
  <section><h2>Planos</h2>
   <div class="r"><button data-t="1">Primer plano</button><button data-t="2">Dividido 2</button><button data-t="3">Dividido 3</button><button data-t="0">Todos</button></div>
@@ -99,7 +103,10 @@ const POSES='normal feliz serio sospechando decepcionado enojado sorprendido cej
 const slug=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 let post='sentado',gal=false;
 let mem={},lastN=1,fixing=false,script=[],ready=false,timer;
+// INTERRUPTOR MAESTRO DE CUADROS: si es false, TODA la lógica de cebollas/cuadros queda apagada
+let cuadrosActivos=true;
 const finito=n=>Number.isFinite(n);
+
 async function loadAssets(c){
  const n=slug(c.name),all=[...script,...c.sync];
  const get=async(file,k)=>{if(c.src[k])return true;const i=await img(`assets/${n}_${file}.png`);if(i&&slug(c.name)===n)c.imgs[k]=i;return !!i};
@@ -279,6 +286,7 @@ const plano=()=>$('fmt').value+'|'+(L.key||'base');
 const cebolla=i=>C[i].guias.m[plano()];
 // rectángulo de la pose actual, en el lienzo: sigue al muñeco
 function rectPose(i,p){
+ if(!cuadrosActivos)return null;
  const s=L.ch[i],r=s.ref;if(!r)return null;
  const b=r[p];if(!b||!b.every(finito))return null;
  const h=s.s*cv.height;
@@ -289,20 +297,22 @@ function rectPose(i,p){
 }
 // rectángulo cebolla: fijo en la pantalla (guardado como fracción del lienzo)
 function rectGuia(i,p){
+ if(!cuadrosActivos)return null;
  const g0=C[i].guias,b=cebolla(i);
  if(!L.ch[i].vis||!g0.ceb||!g0[p]||!b||!b[p])return null;
  const r=[b[p][0]*cv.width,b[p][1]*cv.height,b[p][2]*cv.width,b[p][3]*cv.height];
  return r.every(finito)?r:null;
 }
 const aFraccion=([x,y,w,h])=>[x/cv.width,y/cv.height,w/cv.width,h/cv.height];
-function ponerRect(p,r){const c=cebolla(sel);if(c)c[p]=aFraccion(r)}
+function ponerRect(p,r){if(!cuadrosActivos)return;const c=cebolla(sel);if(c)c[p]=aFraccion(r)}
 function tomarCebolla(i){
+ if(!cuadrosActivos)return;
  const rects={};
  for(const p of PARTES){const r=rectPose(i,p);if(r)rects[p]=aFraccion(r)}
  if(Object.keys(rects).length)C[i].guias.m[plano()]=rects;
 }
 function marco(r,color,trazo,grosor,texto,abajo){
- if(!r||!r.every(finito))return;
+ if(!cuadrosActivos||!r||!r.every(finito))return;
  const u=cv.height/720;
  og.setLineDash([]);og.lineWidth=(grosor+2)*u;og.strokeStyle='rgba(0,0,0,.55)';if(trazo[0]<5)og.strokeRect(...r);else{og.strokeStyle='rgba(255,255,255,.85)';og.strokeRect(...r)}
  og.setLineDash(trazo.map(v=>v*u));og.lineWidth=grosor*u;og.strokeStyle=color;og.strokeRect(...r);
@@ -312,7 +322,8 @@ function marco(r,color,trazo,grosor,texto,abajo){
 function guias(){
  if(ov.width!==cv.width||ov.height!==cv.height){ov.width=cv.width;ov.height=cv.height}
  og.clearRect(0,0,ov.width,ov.height);
- if(rec)return;
+ // INTERRUPTOR MAESTRO: si los cuadros están desactivados, no se ejecuta NADA de esta lógica
+ if(!cuadrosActivos||rec)return;
  const u=cv.height/720;
  for(const i of L.order){
   const c=C[i],s=L.ch[i],v=c.guias;
@@ -331,6 +342,7 @@ function guias(){
 }
 // qué se tocó: primero las esquinas, después el interior (la cabeza tiene prioridad)
 function tocarGuia(x,y){
+ if(!cuadrosActivos)return null;
  const R=14*cv.width/Math.max(1,Math.min(cv.clientWidth,cv.clientHeight*cv.width/cv.height));
  for(const p of PARTES){
   const r=rectGuia(sel,p);if(!r)continue;
@@ -341,6 +353,7 @@ function tocarGuia(x,y){
  return null;
 }
 function arrastrarGuia(d,x,y){
+ if(!cuadrosActivos)return;
  let[a,b,w,h]=d.r;const dx=x-d.x,dy=y-d.y;
  if(d.fijo){
   const[fx,fy]=d.fijo,[ex,ey]=d.esquina;
@@ -352,20 +365,36 @@ function arrastrarGuia(d,x,y){
 function guiasUI(){
  const v=C[sel].guias;
  for(const[id,k]of CASILLAS)$(id).checked=v[k];
- $('gedit').className=editando?'on':'';
+ $('gedit').className=(editando&&cuadrosActivos)?'on':'';
+ $('toggleCuadros').textContent=cuadrosActivos?'Desactivar cuadros':'Activar cuadros';
+ $('toggleCuadros').className=cuadrosActivos?'on':'';
+ $('avisoCuadros').className=cuadrosActivos?'aviso':'aviso oculto';
 }
 const CASILLAS=[['gceb','ceb'],['gact','act'],['gcab','cabeza'],['gcue','cuerpo']];
 for(const[id,k]of CASILLAS)$(id).onchange=e=>{C[sel].guias[k]=e.target.checked;e.target.blur();autosave()};
+// INTERRUPTOR MAESTRO: apaga/enciende toda la lógica de cuadros y cebollas
+$('toggleCuadros').onclick=()=>{
+ cuadrosActivos=!cuadrosActivos;
+ if(!cuadrosActivos){editando=false}
+ // al reactivar, limpiamos cebollas corruptas por si acaso
+ if(cuadrosActivos){C.forEach(c=>{if(c.guias&&c.guias.m)c.guias.m={}})}
+ ui();
+};
 $('gfit').onclick=()=>{
+ if(!cuadrosActivos)return alert('Los cuadros están desactivados. Actívalos con el botón "Activar cuadros".');
  if(!L.ch[sel].vis||!L.ch[sel].ref)return alert('Primero pon visible el personaje.');
  tomarCebolla(sel);const v=C[sel].guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true;ui();
 };
 $('gedit').onclick=()=>{
+ if(!cuadrosActivos)return alert('Los cuadros están desactivados. Actívalos con el botón "Activar cuadros".');
  editando=!editando;
  if(editando){fixing=false;const v=C[sel].guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true;if(!cebolla(sel)&&L.ch[sel].ref)tomarCebolla(sel)}
  ui();
 };
-$('gall').onclick=()=>{C.forEach(c=>{const v=c.guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true});ui()};
+$('gall').onclick=()=>{
+ if(!cuadrosActivos)return alert('Los cuadros están desactivados. Actívalos con el botón "Activar cuadros".');
+ C.forEach(c=>{const v=c.guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true});ui();
+};
 $('gnone').onclick=()=>{C.forEach(c=>{c.guias.ceb=c.guias.act=false});editando=false;ui()};
 // el loop de animación NUNCA debe morir por una excepción en un frame
 function frame(now){
@@ -494,14 +523,21 @@ $('exp').onclick=async()=>{
  const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
  if(!type)return alert('Este navegador no puede exportar. Prueba con Chrome en computador.');
  if(playing)halt();await AC.resume();seek(0);
+ // al exportar, los cuadros SIEMPRE quedan desactivados temporalmente para no ensuciar el render
+ const cuadrosAntes=cuadrosActivos;
+ cuadrosActivos=false;
  const stream=cv.captureStream(30);recDest.stream.getAudioTracks().forEach(a=>stream.addTrack(a));
  const parts=[],r=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6});
  r.ondataavailable=e=>parts.push(e.data);
- r.onstop=()=>{download(new Blob(parts,{type}),'escena.'+(type.includes('mp4')?'mp4':'webm'));rec=null;$('exp').textContent='⏺ Exportar video'};
+ r.onstop=()=>{
+  download(new Blob(parts,{type}),'escena.'+(type.includes('mp4')?'mp4':'webm'));
+  rec=null;$('exp').textContent='⏺ Exportar video';
+  cuadrosActivos=cuadrosAntes;ui();
+ };
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,guias:c.guias,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,'todo','alto'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
+const pack=()=>({chars:C.map(c=>({name:c.name,guias:c.guias,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,'todo','alto'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value],cuadrosActivos});
 async function unpack(p){
  const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;let tv=p.trans||[360,8,'todo','alto'];
  // proyectos antiguos con los valores de fábrica pasan a los nuevos
@@ -512,6 +548,8 @@ async function unpack(p){
  for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;if(d.guias&&d.guias.m)c.guias=d.guias;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
+ // restauramos el estado del interruptor si existe
+ cuadrosActivos=(p.cuadrosActivos!==undefined)?p.cuadrosActivos:true;
 }
 function db(mode,fn){return new Promise((ok,no)=>{const q=indexedDB.open('estudio_marionetas_v3',1);q.onupgradeneeded=()=>q.result.createObjectStore('p');q.onerror=no;q.onsuccess=()=>{const x=q.result.transaction('p',mode),res=fn(x.objectStore('p'));x.oncomplete=()=>{q.result.close();ok(res.result)};x.onerror=x.onabort=no}})}
 function autosave(){if(!ready||playing)return;clearTimeout(timer);timer=setTimeout(()=>db('readwrite',o=>o.put(pack(),'auto')).catch(()=>$('info').textContent='No se pudo guardar en este navegador. Usa Guardar proyecto.'),800)}
@@ -528,7 +566,7 @@ let drag=null;
 const pos=e=>{const r=cv.getBoundingClientRect(),k=Math.min(r.width/cv.width,r.height/cv.height);return[(e.clientX-r.left-(r.width-cv.width*k)/2)/k,(e.clientY-r.top-(r.height-cv.height*k)/2)/k]};
 cv.onpointerdown=e=>{
  const[x,y]=pos(e);
- if(editando){drag=tocarGuia(x,y);if(drag){parte=drag.p;cv.setPointerCapture(e.pointerId)}return}
+ if(cuadrosActivos&&editando){drag=tocarGuia(x,y);if(drag){parte=drag.p;cv.setPointerCapture(e.pointerId)}return}
  if(fixing){drag={neck:true,x,y};cv.setPointerCapture(e.pointerId);return}
  const i=[...L.order].reverse().find(i=>{const b=L.ch[i].box;return b&&x>b[0]&&x<b[0]+b[2]&&y>b[1]&&y<b[1]+b[3]});
  if(i===undefined)return;
@@ -564,7 +602,7 @@ $('voz').onpointerdown=e=>{const v=e.target.view;if(rec||!v)return;const x=e.off
 for(const id of['bon','bcol','bw'])$(id).oninput=()=>{$('bwt').textContent=$('bw').value+' px';autosave()};
 onkeydown=e=>{
  const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.code];
- if(editando&&d&&e.target.type!=='text'){
+ if(cuadrosActivos&&editando&&d&&e.target.type!=='text'){
   const r=rectGuia(sel,parte),k=e.shiftKey?10:1;e.preventDefault();
   if(r){ponerRect(parte,[r[0]+d[0]*k,r[1]+d[1]*k,r[2],r[3]]);autosave()}return;
  }
