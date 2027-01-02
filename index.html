@@ -35,7 +35,7 @@ small{opacity:.7;display:block;line-height:1.4}
   <div id="vozbox" hidden><canvas id="voz"></canvas><div class="r">Barra de voz: ver <select id="zoom"><option value="0">todo</option><option value="30">30 s</option><option value="10">10 s</option></select></div></div>
   <div class="r"><button id="cut">✂️ Cortar aquí</button><button id="exp">⏺ Exportar video</button></div>
   <div class="r" id="cuts"></div>
-  <small>Con el audio sonando, cada cambio se graba solo. En pausa, ajusta y pulsa “Cortar aquí”. Toca un corte para ir a él.</small>
+  <small>Con el audio sonando, cada cambio se graba solo. En pausa, ajusta y pulsa "Cortar aquí". Toca un corte para ir a él.</small>
  </section>
 </div>
 <div>
@@ -49,7 +49,7 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r">Solo esta cara <input type="range" id="hfit" min="30" max="300" step="1"><span id="hfitt"></span></div>
   <div class="r"><button id="fitreset">Restablecer estos ajustes</button> Mover cabeza afecta <select id="mmode"><option value="cuerpo">a este cuerpo</option><option value="cara">solo a esta cara</option></select></div>
   <div class="r">Cabeza (todas) <input type="range" id="head" min="0.1" max="1.5" step="0.01"><button id="fix">Mover cabeza</button></div>
-  <small>Con “Mover cabeza” activo, arrastra sobre la vista o usa las flechas (Shift avanza más). Púlsalo otra vez para terminar.</small>
+  <small>Con "Mover cabeza" activo, arrastra sobre la vista o usa las flechas (Shift avanza más). Púlsalo otra vez para terminar.</small>
   <div class="r">Tamaño <input type="range" id="size" min="0.2" max="4" step="0.01"></div>
   <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
   <div class="r">Sensibilidad <input type="range" id="sens" min="1" max="100"><span id="senst"></span></div>
@@ -64,7 +64,7 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r">Mostrar <label><input type="checkbox" id="gcab"> Cabeza</label><label><input type="checkbox" id="gcue"> Cuerpo</label></div>
   <div class="r"><button id="gfit">Tomar cebolla de esta pose</button><button id="gedit">Editar cebolla</button></div>
   <div class="r"><button id="gall">Mostrar todas las cebollas</button><button id="gnone">Ocultar todos los cuadros</button></div>
-  <small>La cebolla queda fija en la pantalla en todas las poses y cortes del plano. Arrastra el muñeco o cambia su tamaño para meterlo dentro. Con “Editar cebolla” activo puedes mover sus cuadros, estirarlos por las esquinas o usar las flechas.</small>
+  <small>La cebolla queda fija en la pantalla en todas las poses y cortes del plano. Arrastra el muñeco o cambia su tamaño para meterlo dentro. Con "Editar cebolla" activo puedes mover sus cuadros, estirarlos por las esquinas o usar las flechas.</small>
  </section>
  <section><h2>Planos</h2>
   <div class="r"><button data-t="1">Primer plano</button><button data-t="2">Dividido 2</button><button data-t="3">Dividido 3</button><button data-t="0">Todos</button></div>
@@ -276,19 +276,22 @@ const cebolla=i=>C[i].guias.m[plano()];
 // rectángulo de la pose actual, en el lienzo: sigue al muñeco
 function rectPose(i,p){
  const s=L.ch[i],r=s.ref;if(!r)return null;
- const b=r[p],h=s.s*cv.height,w=b[2]*h;
+ const b=r[p];if(!b)return null;
+ const h=s.s*cv.height,w=b[2]*h;
  return[s.x*cv.width+(s.flip?-b[0]:b[0])*h-w/2,s.y*cv.height+b[1]*h,w,b[3]*h];
 }
 // rectángulo cebolla: fijo en la pantalla (guardado como fracción del lienzo)
 function rectGuia(i,p){
  const g0=C[i].guias,b=cebolla(i);
- if(!L.ch[i].vis||!g0.ceb||!g0[p]||!b)return null;
+ if(!L.ch[i].vis||!g0.ceb||!g0[p]||!b||!b[p])return null;
  return[b[p][0]*cv.width,b[p][1]*cv.height,b[p][2]*cv.width,b[p][3]*cv.height];
 }
 const aFraccion=([x,y,w,h])=>[x/cv.width,y/cv.height,w/cv.width,h/cv.height];
 function ponerRect(p,r){cebolla(sel)[p]=aFraccion(r)}
 function tomarCebolla(i){
- C[i].guias.m[plano()]=Object.fromEntries(PARTES.map(p=>[p,aFraccion(rectPose(i,p))]));
+ const rects={};
+ for(const p of PARTES){const r=rectPose(i,p);if(r)rects[p]=aFraccion(r)}
+ if(Object.keys(rects).length)C[i].guias.m[plano()]=rects;
 }
 function marco(r,color,trazo,grosor,texto,abajo){
  const u=cv.height/720;
@@ -359,7 +362,7 @@ function frame(now){
  if(playing){
   t=AC.currentTime-t0;
   if(t>=dur()){t=dur();halt()}
-  else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);ui()}}}
+  else{const k=cutAt(t);if(k!==last){last=k;if(k>=0){L=copy(cuts[k].L);C.forEach(c=>c.tr=null);ui()}}}
   $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';
  }
  draw(now);guias();voices();requestAnimationFrame(frame);
@@ -370,7 +373,7 @@ async function play(){
  if(!dur())return alert('Carga al menos un audio.');
  await AC.resume();
  if(t>=dur()-.05)seek(0);
- last=cutAt(t);if(last>=0)L=copy(cuts[last].L);
+ last=cutAt(t);if(last>=0){L=copy(cuts[last].L);C.forEach(c=>c.tr=null)}
  nodes=C.filter(c=>c.buf&&t<c.buf.duration).map(c=>{const n=AC.createBufferSource();n.buffer=c.buf;n.connect(AC.destination);n.connect(recDest);n.start(0,t);return n});
  t0=AC.currentTime-t;playing=true;$('play').textContent='⏸ Pausa';ui();
 }
@@ -381,7 +384,7 @@ function halt(){
 function seek(v){
  C.forEach(c=>c.tr=null);
  const was=playing;if(was)halt();
- t=Number(v);const k=cutAt(t);if(k>=0)L=copy(cuts[k].L);
+ t=Number(v);const k=cutAt(t);if(k>=0){L=copy(cuts[k].L);C.forEach(c=>c.tr=null)}
  $('seek').value=t;$('time').textContent=t.toFixed(1)+' s';ui();if(was)play();
 }
 function addCut(){
