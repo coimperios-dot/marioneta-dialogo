@@ -28,9 +28,12 @@ small{opacity:.7;display:block;line-height:1.4}
 .kf.act{background:#3a4166}
 .kf b{color:var(--a)}
 .kf button{padding:3px 6px;font-size:11px}
+#err{position:fixed;left:0;right:0;top:0;background:#5a1a1a;color:#fff;padding:10px;font:12px monospace;z-index:999;white-space:pre-wrap;max-height:40vh;overflow:auto;display:none;border-bottom:2px solid #ff5c7a}
+#err b{color:#ffcf33}
 </style>
 </head>
 <body>
+<div id="err"></div>
 <main>
 <div>
  <div class="vista"><canvas id="cv"></canvas><canvas id="ov"></canvas></div>
@@ -54,6 +57,7 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r"><input type="text" id="name" size="14"><label class="f">Imágenes<input type="file" id="imgs" accept="image/*" multiple></label></div>
   <div class="r"><label class="f">Audio<input type="file" id="aud" accept="audio/*"></label><label class="f">Guion del personaje<input type="file" id="syn" accept=".txt,.srt"></label></div>
   <small id="info"></small>
+  <div class="r">Carpeta de assets <input type="text" id="assetdir" value="assets" size="10"><button id="reloadassets">Recargar assets</button></div>
   <div class="r">Cara <select id="pose"></select> <select id="view"><option value="lado">3/4</option><option value="frente">Frente</option></select> <button id="bodies">Cuerpos</button></div>
   <div class="r" id="gal"></div>
   <div class="r">Solo este cuerpo <input type="range" id="bfit" min="30" max="300" step="1"><span id="bfitt"></span></div>
@@ -96,11 +100,25 @@ small{opacity:.7;display:block;line-height:1.4}
 </div>
 </main>
 <script>
+// ---- MANEJO DE ERRORES VISIBLE ----
+const errBox=document.getElementById('err');
+function showErr(msg){
+ if(!errBox)return;
+ errBox.style.display='block';
+ errBox.innerHTML+=(errBox.innerHTML?'\n':'')+msg;
+}
+window.addEventListener('error',e=>{
+ showErr('❌ '+e.message+'  ('+e.filename+':'+e.lineno+')');
+});
+window.addEventListener('unhandledrejection',e=>{
+ showErr('❌ Promesa rechazada: '+(e.reason&&e.reason.message?e.reason.message:e.reason));
+});
+// ---- FIN MANEJO DE ERRORES ----
+
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
 const nuevaGuia=()=>({ceb:true,act:false,cabeza:true,cuerpo:true,m:{}});
 const mk=(i,n)=>({name:n,guias:nuevaGuia(),imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,bsize:{},hsize:{},hoff:{},vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
-// Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
 const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'sentado_1',view:'lado',vis:i<2,think:false,clip:null});
 let L={order:[0,1,2,3,4],ch:C.map((_,i)=>st(i))},sel=0,cuts=[],plans=[],guide=null,guideSrc=null;
@@ -110,20 +128,30 @@ const POSES='normal feliz serio sospechando decepcionado enojado sorprendido cej
 const slug=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 let post='sentado',gal=false;
 let mem={},lastN=1,fixing=false,script=[],ready=false,timer;
-// KEYFRAMES MANUALES: sobreescriben al guion en su rango [from, to)
 let kfs=[];
-let kfAbierto=null; // índice del keyframe en construcción (aún sin 'to')
+let kfAbierto=null;
 const finito=n=>Number.isFinite(n);
+// Carpeta de assets (configurable, por defecto "assets")
+let assetDir=($('assetdir')&&$('assetdir').value)||'assets';
+let assetsCargados=0, assetsFallidos=0;
 
 async function loadAssets(c){
  const n=slug(c.name),all=[...script,...c.sync];
- const get=async(file,k)=>{if(c.src[k])return true;const i=await img(`assets/${n}_${file}.png`);if(i&&slug(c.name)===n)c.imgs[k]=i;return !!i};
+ const get=async(file,k)=>{
+  if(c.src[k])return true;
+  const ruta=`${assetDir}/${n}_${file}.png`;
+  const i=await img(ruta);
+  if(i&&slug(c.name)===n)c.imgs[k]=i;
+  return !!i;
+ };
  const faces=new Set([...POSES,...all.map(e=>e.pose).filter(Boolean)]);
  await Promise.all([...[...faces].flatMap(p=>[1,2].map(async v=>{
    const one=q=>get(`cabeza_${v}_${p}_${q}`,`h_${p}_${q.toLowerCase()}_${v===1?'frente':'lado'}`);
    if(await one('AA')){c.poses.add(p);await Promise.all(['AB','BA','BB'].map(one))}
   })),
   ...['sentado','parado'].map(async p=>{for(let k=1;await get(`cuerpo_${p}_${k}`,`b_${p}_${k}`);k++){c.bodies.add(`${p}_${k}`);await get(`mano_${p}_${k}`,`m_${p}_${k}`)}})]);
+ // contar cuántas imágenes quedaron cargadas
+ if(Object.keys(c.imgs).length)assetsCargados++;else assetsFallidos++;
 }
 function rebuild(){
  C.forEach(c=>c.tl=[...c.sync]);
@@ -174,7 +202,6 @@ function talking(c){
  return c.env.slice(Math.max(0,i-4),i+1).some(v=>v>th);
 }
 const A=document.createElement('canvas'),B=document.createElement('canvas');
-// silueta de cabeza + cuerpo juntos: el borde solo sale por fuera
 function outline(x0,y0,x1,y1,paint){
  const R=+$('bw').value*cv.height/720,X=Math.floor(x0-2),Y=Math.floor(y0-2);
  A.width=B.width=Math.max(1,Math.ceil(x1-x0+4));A.height=B.height=Math.max(1,Math.ceil(y1-y0+4));
@@ -201,7 +228,6 @@ function voices(){
   }
  });
  q.fillStyle='#ff5c7a';for(const k of cuts)if(k.t>=from&&k.t<=from+span)q.fillRect(px(k.t),0,2,H);
- // marcar keyframes manuales en la barra de voz (verde)
  q.fillStyle='#4fd1a5';for(const kf of kfs){
   const a=px(kf.from),b=px(kf.to);
   q.fillRect(Math.max(L0,a),0,Math.max(1,Math.min(W,b)-Math.max(L0,a)),4);
@@ -209,24 +235,18 @@ function voices(){
  q.fillStyle='#fff';q.fillRect(px(t),0,2,H);
 });
 }
-// mientras hay voz, la boca alterna abierta / cerrada con los tiempos de cada personaje
 function mouthOpen(c){
  const th=c.peak*(101-c.sens)/400;let i=Math.floor(t*60),quiet=0,start=i;
  for(;i>=0&&quiet<5;i--){if(c.env[i]>th){start=i;quiet=0}else quiet++}
  return (Math.max(0,t-start/60)*1000)%(c.mOpen+c.mClosed)<c.mOpen;
 }
-// aceleración y frenado: pasos cortos, luego largos y rápidos, y al final cada vez más cortos
 const suave=u=>u*u*u*(u*(u*6-15)+10);
-// altura del salto (0 a 1): sube acelerando y frenando, y baja igual
 const salto=p=>suave(p<.5?2*p:2-2*p);
-// a mayor distancia, más tiempo (ms es la duración de un salto de referencia)
 function duracion(ms,s){
  const dist=Math.max(.001,$('tpow').value/100*Math.max(.05,s.s));
  return Math.max(1,ms*Math.min(1.4,Math.max(.7,Math.sqrt(dist/.05))));
 }
-// ¿Hay keyframe manual activo para este personaje en el tiempo t?
 function kfActivo(i){
- // el más reciente que cubra t
  let found=null;
  for(const kf of kfs){
   if(kf.who!==i)continue;
@@ -243,7 +263,6 @@ function draw(now){
   if(!s.vis||(!c.buf&&!Object.keys(c.imgs).length&&rec)){c.tr=null;continue}
   const past=playing?c.tl.filter(e=>e.time<=t):[];
   const talk=talking(c),mouth=talk&&!s.think&&mouthOpen(c),sec=now/1000,blink=(sec%(c.blink+1))<$('bdur').value/1000;
-  // --- RESOLUCIÓN DE POSE: keyframe manual manda sobre el guion ---
   const kf=kfActivo(i);
   let face, bodyOverride=null, viewOverride=null, boostFlag=false;
   if(kf){
@@ -258,7 +277,6 @@ function draw(now){
   }
   const body=s.body,bk=c.imgs['b_'+(bodyOverride||body)]?(bodyOverride||body):c.imgs['b_'+body]?body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||body;
   const view=s.view,viewUse=viewOverride||view;
-  // --- TRANSICIÓN: el plano (x,y,s,flip,clip,vis) NO mata la animación de pose ---
   const want={face,body:bk,view:viewUse};
   const sigPlano=JSON.stringify([s.x,s.y,s.s,s.flip,s.clip,s.vis]);
   const ms=+$('tms').value;
@@ -269,7 +287,6 @@ function draw(now){
   }else if(!tr){
    tr=c.tr={sigPlano,old:want,cur:want,start:-1e9,d:ms};
   }else if(tr.sigPlano!==sigPlano){
-   // cambió el plano (corte o arrastre): preservamos la transición si la pose cambia
    tr.sigPlano=sigPlano;
    if(dif(tr.cur,want)){
     let q=Math.min(1,(now-tr.start)/tr.d);
@@ -278,7 +295,6 @@ function draw(now){
     tr.cur=want;tr.d=duracion(ms,s);tr.start=now-q*tr.d;
    }
   }else if(dif(tr.cur,want)){
-   // mismo plano, cambió la pose: transición normal
    let q=Math.min(1,(now-tr.start)/tr.d);
    if(!finito(q)||q>=1)q=0;
    if(q>=.5){tr.old=tr.cur;q=1-q}
@@ -297,7 +313,6 @@ function draw(now){
   const h=s.s*H,w=bi?h*bi.width/bi.height:h*.6;
   const amp=(talk?(boostFlag?c.vibV:c.vibN):.4)*H/720;
   const x=s.x*W+Math.sin(sec*31+i)*amp,y=s.y*H+Math.sin(sec*23+i*2)*amp;
-  // ajuste propio de cada cuerpo y de cada cara
   c.now=want;
   const fk=shown.face+'_'+shown.view,bf=c.bsize[shown.body]||1,hb=h*bf,wb=w*bf,off=c.hoff[fk]||[0,0];
   const[nx,ny]=c.neck[shown.body]||[.5,.22],px=(nx-.5)*wb+off[0]*h,py=(ny-1)*hb+off[1]*h;
@@ -306,9 +321,7 @@ function draw(now){
   if(s.clip){const[a,b,cw,ch]=s.clip;g.beginPath();g.rect(a*W,b*H,cw*W,ch*H);g.clip()}
   const paint=q=>{
    q.save();q.translate(x,y);if(s.flip)q.scale(-1,1);
-   // punto fijo en los pies, o en el borde de la pantalla si los pies no se ven
    const foot=Math.min(0,(s.clip?(s.clip[1]+s.clip[3])*H:H)-y);
-   // cabeza, cuerpo y mano se estiran juntos, como una sola pieza
    q.translate(0,foot);q.scale(1-k*.35,1+k);q.translate(0,-foot);
    if(bi)q.drawImage(bi,-wb/2,-hb,wb,hb);else{q.fillStyle='#3a4166';q.fillRect(-wb/2,py,wb,-py)}
    if(head)q.drawImage(head,px-hw/2,py-hh,hw,hh);
@@ -322,19 +335,15 @@ function draw(now){
   if(fixing&&i===sel&&!rec){g.setLineDash([8,6]);g.strokeStyle='#ff2d95';g.lineWidth=2;g.strokeRect(hx-hw/2,y+py-hh,hw,hh)}
   g.restore();
   s.bb=[s.x*W-wb/2,s.y*H-hb,wb,hb,shown.body];
-  // medidas de la pose sin salto ni vibración: [centro x, arriba, ancho, alto] según el tamaño del muñeco
   s.ref={cabeza:[px/h,(py-hh)/h,hw/h,hh/h],cuerpo:[0,-hb/h,wb/h,hb/h],real:!!(head&&bi)};
   const top=Math.min(s.y*H-hb,s.y*H+py-hh);
   s.box=[s.x*W-wb/2,top,wb,s.y*H-top];
  }
 }
-// ---- cuadros guía: van en un lienzo aparte (ov), que nunca se graba ----
 const ov=$('ov'),og=ov.getContext('2d'),PARTES=['cabeza','cuerpo'],COLOR={cabeza:'#ff2d95',cuerpo:'#1e6bff'};
 let editando=false,parte='cabeza';
-// cada plano (y formato) tiene su propia cebolla
 const plano=()=>$('fmt').value+'|'+(L.key||'base');
 const cebolla=i=>C[i].guias.m[plano()];
-// rectángulo de la pose actual, en el lienzo: sigue al muñeco
 function rectPose(i,p){
  const s=L.ch[i],r=s.ref;if(!r)return null;
  const b=r[p];if(!b||!b.every(finito))return null;
@@ -344,7 +353,6 @@ function rectPose(i,p){
  const out=[s.x*cv.width+(s.flip?-b[0]:b[0])*h-w/2,s.y*cv.height+b[1]*h,w,b[3]*h];
  return out.every(finito)?out:null;
 }
-// rectángulo cebolla: fijo en la pantalla (guardado como fracción del lienzo)
 function rectGuia(i,p){
  const g0=C[i].guias,b=cebolla(i);
  if(!L.ch[i].vis||!g0.ceb||!g0[p]||!b||!b[p])return null;
@@ -373,7 +381,6 @@ function guias(){
  const u=cv.height/720;
  for(const i of L.order){
   const c=C[i],s=L.ch[i],v=c.guias;
-  // la primera pose que se ve en un plano queda como su cebolla
   if(ready&&!playing&&!drag&&s.vis&&s.ref&&s.ref.real&&!cebolla(i)){tomarCebolla(i);autosave()}
   for(const p of PARTES){
    const r=rectGuia(i,p),activo=editando&&i===sel;
@@ -386,7 +393,6 @@ function guias(){
   }
  }
 }
-// qué se tocó: primero las esquinas, después el interior (la cabeza tiene prioridad)
 function tocarGuia(x,y){
  const R=14*cv.width/Math.max(1,Math.min(cv.clientWidth,cv.clientHeight*cv.width/cv.height));
  for(const p of PARTES){
@@ -424,7 +430,6 @@ $('gedit').onclick=()=>{
 };
 $('gall').onclick=()=>{C.forEach(c=>{const v=c.guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true});ui()};
 $('gnone').onclick=()=>{C.forEach(c=>{c.guias.ceb=c.guias.act=false});editando=false;ui()};
-// el loop de animación NUNCA debe morir por una excepción en un frame
 function frame(now){
  try{
   if(playing){
@@ -436,6 +441,7 @@ function frame(now){
   draw(now);guias();voices();
  }catch(err){
   console.error(err);
+  showErr('❌ Error en el loop: '+err.message);
  }
  requestAnimationFrame(frame);
 }
@@ -465,7 +471,6 @@ function addCut(){
  if(i>=0)cuts[i].L=L2;else cuts.push({t,L:L2});
  cuts.sort((a,b)=>a.t-b.t);last=cutAt(t);ui();
 }
-// cada tipo de plano recuerda su propio tamaño y posición
 const GEO=['x','y','s','flip','view','vis','clip'];
 function remember(){if(L.key)mem[L.key]={order:[...L.order],ch:L.ch.map(s=>copy(Object.fromEntries(GEO.map(k=>[k,s[k]]))))}}
 const geo=()=>{remember();changed()};
@@ -481,13 +486,11 @@ function gallery(){
 }
 function btn(box,text,fn,on){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(on)b.className='on';box.append(b)}
 function kfUI(){
- // rellenar selector de pose del keyframe con las poses disponibles del personaje seleccionado
  const c=C[sel];
  $('kfpose').innerHTML='';
  [...c.poses].forEach(p=>$('kfpose').add(new Option(p,p)));
  $('kfbody').innerHTML='<option value="">(mantener)</option>';
  [...c.bodies].sort().forEach(b=>$('kfbody').add(new Option(b,b)));
- // lista de keyframes
  const box=$('kflist');box.innerHTML='';
  if(!kfs.length){box.innerHTML='<small>No hay keyframes manuales. Crea uno con "Iniciar keyframe aquí".</small>';return}
  kfs.forEach((kf,i)=>{
@@ -501,7 +504,6 @@ function kfUI(){
   row.append(b1,b2,b3);box.append(row);
  });
 }
-// crear keyframe (abre uno nuevo)
 $('kfstart').onclick=()=>{
  if(kfAbierto!==null){return alert('Ya hay un keyframe abierto. Termínalo con "Terminar keyframe aquí" o cancélalo desde la lista.')}
  const c=C[sel];
@@ -520,7 +522,6 @@ $('kfend').onclick=()=>{
  if(t<=kf.from)return alert('El fin debe ser posterior al inicio ('+kf.from.toFixed(1)+' s).');
  kf.to=+t;
  kfAbierto=null;
- // ordenar por from para que la lista quede clara
  kfs.sort((a,b)=>a.from-b.from);
  ui();
 };
@@ -533,7 +534,7 @@ function ui(){
  $('head').value=c.head;fitUI();
  $('mo').value=c.mOpen;$('mc').value=c.mClosed;$('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
  for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
- $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.`;
+ $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.${assetsFallidos?' ⚠️ Algunos assets no se cargaron (revisa la carpeta "'+assetDir+'").':''}`;
  $('cuts').innerHTML='';cuts.forEach((k,i)=>{btn($('cuts'),k.t.toFixed(1)+' s',()=>seek(k.t),i===cutAt(t));btn($('cuts'),'×',()=>{cuts.splice(i,1);last=-1;ui()})});
  $('plans').innerHTML='';plans.forEach(p=>btn($('plans'),p.name,()=>{L=copy(p.L);changed()}));
  $('seek').max=dur()||1;
@@ -600,17 +601,15 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,guias:c.guias,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,kfs:kfs.map(k=>({...k,to:k.to===Infinity?null:k.to})),mem,trans:[$('tms').value,$('tpow').value,'todo','alto'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
+const pack=()=>({assetDir,chars:C.map(c=>({name:c.name,guias:c.guias,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,kfs:kfs.map(k=>({...k,to:k.to===Infinity?null:k.to})),mem,trans:[$('tms').value,$('tpow').value,'todo','alto'],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
 async function unpack(p){
  const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;let tv=p.trans||[360,8,'todo','alto'];
- // proyectos antiguos con los valores de fábrica pasan a los nuevos
  if(!tv[3]&&tv[0]==160&&tv[1]==5)tv=[360,4];
- // proyectos guardados antes del salto alto: se duplica su altura
  if(tv[3]!=='alto')tv=[tv[0],tv[1]*2];
  [$('tms').value,$('tpow').value]=tv;tlabels();
+ if(p.assetDir){assetDir=p.assetDir;$('assetdir').value=assetDir}
  for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;if(d.guias&&d.guias.m)c.guias=d.guias;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
- // restaurar keyframes manuales
  kfs=(p.kfs||[]).map(k=>({...k,to:k.to===null?Infinity:k.to}));
  kfAbierto=null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
@@ -620,12 +619,21 @@ function autosave(){if(!ready||playing)return;clearTimeout(timer);timer=setTimeo
 $('psave').onclick=()=>download(new Blob([JSON.stringify(pack())]),'proyecto.json');
 $('popen').onchange=async e=>{
  if(playing)halt();
- try{await unpack(JSON.parse(await e.target.files[0].text()));seek(0)}catch{alert('No pude abrir ese proyecto.')}
+ try{await unpack(JSON.parse(await e.target.files[0].text()));seek(0)}catch(err){alert('No pude abrir ese proyecto. '+err.message)}
  e.target.value='';
 };
 $('new').onclick=async()=>{if(!confirm('¿Borrar el trabajo guardado en este navegador?'))return;ready=false;clearTimeout(timer);await db('readwrite',o=>o.delete('auto'));location.reload()};
 $('scr').onchange=async e=>{const f=e.target.files[0];if(!f)return;script=parseSync(await f.text());e.target.value='';rebuild();await Promise.all(C.map(loadAssets));ui();if(!script.length)alert('No encontré poses en ese archivo.')};
 $('noscr').onclick=()=>{script=[];C.forEach(c=>c.sync=[]);rebuild();ui()};
+// recargar assets desde la carpeta indicada
+$('reloadassets').onclick=async()=>{
+ assetDir=($('assetdir').value||'assets').trim();
+ assetsCargados=0;assetsFallidos=0;
+ C.forEach(c=>{c.imgs={};c.src={};c.poses=new Set(['normal']);c.bodies=new Set()});
+ await Promise.all(C.map(loadAssets));
+ rebuild();ui();
+ if(!assetsCargados)alert('No se cargó ninguna imagen desde "'+assetDir+'". Revisa que la carpeta exista y que los nombres de archivo sean correctos.');
+};
 let drag=null;
 const pos=e=>{const r=cv.getBoundingClientRect(),k=Math.min(r.width/cv.width,r.height/cv.height);return[(e.clientX-r.left-(r.width-cv.width*k)/2)/k,(e.clientY-r.top-(r.height-cv.height*k)/2)/k]};
 cv.onpointerdown=e=>{
@@ -638,7 +646,6 @@ cv.onpointerdown=e=>{
 };
 cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e),s=L.ch[sel];if(drag.p){arrastrarGuia(drag,x,y);return}if(drag.neck){nudge(x-drag.x,y-drag.y);drag.x=x;drag.y=y;return}s.x=x/cv.width-drag.dx;s.y=y/cv.height-drag.dy;drag.moved=true};
 cv.onpointerup=cv.onpointercancel=()=>{if(drag&&(drag.neck||drag.p))autosave();else if(drag&&drag.moved)geo();drag=null};
-// qué cara y cuerpo se están viendo del personaje elegido
 function current(){
  const c=C[sel],s=L.ch[sel],n=playing&&c.now;
  const body=n?n.body:c.imgs['b_'+s.body]?s.body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||s.body;
@@ -671,10 +678,23 @@ onkeydown=e=>{
   if(r){ponerRect(parte,[r[0]+d[0]*k,r[1]+d[1]*k,r[2],r[3]]);autosave()}return;
  }
  if(fixing&&d&&e.target.type!=='text'){e.preventDefault();const k=e.shiftKey?10:1;nudge(d[0]*k,d[1]*k);autosave();return}
-if(e.code==='Space'&&e.target.type!=='text'){e.preventDefault();$('play').click()}};
+ if(e.code==='Space'&&e.target.type!=='text'){e.preventDefault();$('play').click()}
+};
 size();ui();requestAnimationFrame(frame);
 (async()=>{
- try{const p=await db('readonly',o=>o.get('auto'));if(p)await unpack(p);else await Promise.all(C.map(loadAssets))}catch{await Promise.all(C.map(loadAssets))}
+ try{
+  const p=await db('readonly',o=>o.get('auto'));
+  if(p){await unpack(p)}
+  else{
+   assetDir=($('assetdir').value||'assets').trim();
+   assetsCargados=0;assetsFallidos=0;
+   await Promise.all(C.map(loadAssets));
+   if(!assetsCargados)showErr('⚠️ No se cargó ninguna imagen desde la carpeta "'+assetDir+'". En GitHub Pages revisa que la carpeta se llame exactamente así y esté al mismo nivel que index.html. Puedes cambiarla en el campo "Carpeta de assets" y pulsar "Recargar assets".');
+  }
+ }catch(err){
+  showErr('❌ Error al iniciar: '+err.message);
+  await Promise.all(C.map(loadAssets)).catch(()=>{});
+ }
  ready=true;ui();
 })();
 </script>
