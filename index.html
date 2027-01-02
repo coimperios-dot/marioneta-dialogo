@@ -40,6 +40,8 @@ small{opacity:.7;display:block;line-height:1.4}
   <div id="vozbox" hidden><canvas id="voz"></canvas><div class="r">Barra de voz: ver <select id="zoom"><option value="0">todo</option><option value="30">30 s</option><option value="10">10 s</option></select></div></div>
   <div class="r"><button id="kfcara">⏺ Keyframe cara</button><button id="kfcuerpo">⏺ Keyframe cuerpo</button>Duración <input type="number" id="kfdur" min="0.1" step="0.1" value="1" style="width:70px"> s</div>
   <small id="kfmsg"></small>
+  <div class="r"><button id="kfsync">🧲 Igualar al otro</button><label><input type="checkbox" id="iman" checked> Imán</label></div>
+  <small>En la barra de voz: arrastra el borde de un keyframe para mover su inicio o su final, o arrástralo desde el centro.</small>
   <div class="r" id="kfs"></div>
   <div class="r"><button id="cut">✂️ Cortar aquí</button><button id="exp">⏺ Exportar video</button></div>
   <div class="r" id="cuts"></div>
@@ -157,6 +159,63 @@ function kfUI(){
   }
  }
 }
+let kdrag=null,guiaIman=null;
+const FILA=48,REGLA=18;
+// punto del ratón o dedo en unidades del lienzo de la barra
+const vozPos=e=>{const v=$('voz'),k=v.width/v.clientWidth;return[e.offsetX*k,e.offsetY*k]};
+const vozT=x=>{const w=$('voz').view;return w.from+(x-w.L0)/($('voz').width-w.L0)*w.span};
+// qué keyframe y qué parte (inicio, final o centro) hay bajo el puntero
+function tocarKf(x,y,margen){
+ const v=$('voz'),w=v.view;if(!w||x<w.L0||y<REGLA)return null;
+ const i=C.map((c,i)=>i).filter(i=>C[i].env)[Math.floor((y-REGLA)/FILA)],rel=(y-REGLA)%FILA;
+ const tipo=rel>=18&&rel<32?'cara':rel>=32?'cuerpo':null;
+ if(i===undefined||!tipo)return null;
+ const px=q=>w.L0+(q-w.from)/w.span*(v.width-w.L0);
+ let best=null;
+ for(const k of C[i][tipo]){
+  const a=px(k.a),b=px(k.b),m=Math.min(margen,Math.max(4,(b-a)/3));
+  // dist: lo lejos que queda el puntero de la zona que se agarra
+  for(const[parte,ok,dist]of[['a',x>=a-margen&&x<=a+m,Math.abs(x-a)],['b',x>=b-m&&x<=b+margen,Math.abs(x-b)],['centro',x>a+m&&x<b-m,0]])
+   if(ok){const d=dist+(x<a||x>b?100:0);if(!best||d<best.d)best={i,tipo,k,parte,d}}
+ }
+ return best;
+}
+// imán: bordes de la otra pista, de la misma, cortes y cabezal
+function imanes(d){
+ const c=C[d.i];
+ return[...TIPOS.flatMap(tp=>c[tp].filter(o=>o!==d.k).flatMap(o=>[o.a,o.b])),...cuts.map(q=>q.t),t];
+}
+function moverKf(x){
+ const d=kdrag,k=d.k,v=$('voz'),w=v.view;
+ const otros=C[d.i][d.tipo].filter(o=>o!==k),len=d.b-d.a;
+ // no puede pisar a sus vecinos de la misma pista
+ const min=Math.max(0,...otros.filter(o=>o.b<=d.a+.001).map(o=>o.b));
+ const max=Math.min(dur(),...otros.filter(o=>o.a>=d.b-.001).map(o=>o.a));
+ const dt=vozT(x)-d.t0,tol=$('iman').checked?9*w.span/(v.width-w.L0):0;
+ const pegar=q=>{let best=null;for(const p of imanes(d))if(Math.abs(p-q)<tol&&(best===null||Math.abs(p-q)<Math.abs(best-q)))best=p;return best};
+ const lim=(q,a,b)=>Math.max(a,Math.min(b,q));
+ guiaIman=null;
+ if(d.parte==='centro'){
+  let a=d.a+dt;const pa=pegar(a),pb=pegar(a+len);
+  if(pa!==null&&(pb===null||Math.abs(pa-a)<=Math.abs(pb-a-len))){a=pa;guiaIman=pa}
+  else if(pb!==null){a=pb-len;guiaIman=pb}
+  k.a=lim(a,min,max-len);k.b=k.a+len;
+ }else{
+  let q=d[d.parte]+dt;const p=pegar(q);if(p!==null)q=guiaIman=p;
+  if(d.parte==='a')k.a=lim(q,min,k.b-.1);else k.b=lim(q,k.a+.1,max);
+ }
+ if(guiaIman!==null&&Math.abs(k.a-guiaIman)>.001&&Math.abs(k.b-guiaIman)>.001)guiaIman=null;
+}
+// copia los tiempos del keyframe de la otra pista que más coincide con el elegido
+function igualar(){
+ if(!ksel||!C[ksel.i][ksel.tipo].includes(ksel.k))return alert('Toca primero un keyframe en la barra.');
+ const{i,tipo,k}=ksel,otro=tipo==='cara'?'cuerpo':'cara';
+ const solape=o=>Math.min(o.b,k.b)-Math.max(o.a,k.a);
+ const m=[...C[i][otro]].sort((a,b)=>solape(b)-solape(a))[0];
+ if(!m||solape(m)<-1)return alert(`No hay un keyframe de ${otro} cerca.`);
+ C[i][tipo]=C[i][tipo].filter(o=>o!==k);
+ ksel={tipo,i,k:commit(i,tipo,{...k,a:m.a,b:m.b})};$('kfdur').value=(m.b-m.a).toFixed(1);ui();
+}
 // pistas de la barra: bloque de color con una marca blanca donde empieza y donde acaba
 function pistas(q,c,i,y,px,L0,W){
  TIPOS.forEach((tipo,n)=>{
@@ -167,6 +226,7 @@ function pistas(q,c,i,y,px,L0,W){
    const a=px(k.a),b=px(k.b),x0=Math.max(L0,a),x1=Math.min(W,b);if(x1<=x0)continue;
    q.fillStyle=KCOLOR[tipo];q.fillRect(x0,yy,x1-x0,11);
    if(x1-x0>30){q.save();q.beginPath();q.rect(x0,yy,x1-x0-2,11);q.clip();q.fillStyle='#11142a';q.fillText(tipo==='cara'?k.face:k.body,x0+5,yy+6);q.restore()}
+   if(ksel&&ksel.k===k){q.strokeStyle='#ffcf33';q.lineWidth=2;q.strokeRect(x0+1,yy-1,x1-x0-2,13)}
    q.fillStyle='#fff';if(a>=L0)q.fillRect(x0,yy-2,2,15);if(b<=W)q.fillRect(x1-2,yy-2,2,15);
   }
  });
@@ -252,7 +312,7 @@ function voices(){
  const list=C.map((c,i)=>[c,i]).filter(([c])=>c.env);$('vozbox').hidden=!list.length;
  if(!list.length)return;
  const v=$('voz'),W=v.clientWidth,H=18+list.length*48;if(v.width!==W||v.height!==H){v.width=W;v.height=H}
- const q=v.getContext('2d'),D=dur(),span=Math.min(+$('zoom').value||D,D),from=Math.max(0,Math.min(t-span/2,D-span)),L0=Math.min(110,W*.28),px=x=>L0+(x-from)/span*(W-L0);
+ const q=v.getContext('2d'),D=dur(),span=Math.min(+$('zoom').value||D,D),from=kdrag?v.view.from:Math.max(0,Math.min(t-span/2,D-span)),L0=Math.min(110,W*.28),px=x=>L0+(x-from)/span*(W-L0);
  v.view={from,span,L0};q.clearRect(0,0,W,H);q.font='12px system-ui';q.textBaseline='middle';
  list.forEach(([c,i],row)=>{
   const y=18+row*48,th=c.peak*(101-c.sens)/400;
@@ -270,6 +330,7 @@ function voices(){
  for(let x=Math.ceil(from/paso)*paso;x<=from+span;x+=paso){q.fillRect(px(x),12,1,5);q.fillText(reloj(x,0),px(x)+3,8)}
  q.fillStyle='#ff5c7a';for(const k of cuts)if(k.t>=from&&k.t<=from+span)q.fillRect(px(k.t),0,2,H);
  q.fillStyle='#fff';q.fillRect(px(t),0,2,H);
+ if(kdrag&&guiaIman!==null){q.fillStyle='#ffcf33';q.fillRect(px(guiaIman)-1,0,3,H)}
 }
 // mientras hay voz, la boca alterna abierta / cerrada con los tiempos de cada personaje
 function mouthOpen(c){
@@ -639,7 +700,29 @@ function nudge(dx,dy){
  const n=C[sel].neck[b[4]]||[.5,.22];
  C[sel].neck[b[4]]=[n[0]+(s.flip?-dx:dx)/b[2],n[1]+dy/b[3]];
 }
-$('voz').onpointerdown=e=>{const v=e.target.view;if(rec||!v)return;const x=e.offsetX*e.target.width/e.target.clientWidth;if(x>=v.L0)seek(v.from+(x-v.L0)/(e.target.width-v.L0)*v.span)};
+$('voz').onpointerdown=e=>{
+ const v=e.target,w=v.view;if(rec||!w)return;
+ const[x,y]=vozPos(e),h=tocarKf(x,y,e.pointerType==='touch'?16:9);
+ if(!h){if(x>=w.L0)seek(vozT(x));return}
+ if(playing)halt();
+ sel=h.i;ksel={tipo:h.tipo,i:h.i,k:h.k};
+ kdrag={...h,t0:vozT(x),x0:x,a:h.k.a,b:h.k.b,moved:false};
+ v.setPointerCapture(e.pointerId);$('kfdur').value=(h.k.b-h.k.a).toFixed(1);ui();
+};
+$('voz').onpointermove=e=>{
+ const[x,y]=vozPos(e);
+ if(!kdrag){const h=tocarKf(x,y,9);e.target.style.cursor=h?(h.parte==='centro'?'grab':'ew-resize'):'pointer';return}
+ if(Math.abs(x-kdrag.x0)>3)kdrag.moved=true;
+ if(kdrag.moved)moverKf(x);
+};
+$('voz').onpointerup=$('voz').onpointercancel=()=>{
+ if(!kdrag)return;
+ const{i,tipo,k,moved,t0}=kdrag;kdrag=guiaIman=null;
+ C[i][tipo].sort((a,b)=>a.a-b.a);$('kfdur').value=(k.b-k.a).toFixed(1);
+ // un toque sin arrastrar lleva el cabezal a ese punto
+ if(moved)ui();else seek(t0);
+};
+$('kfsync').onclick=igualar;
 for(const id of['bon','bcol','bw'])$(id).oninput=()=>{$('bwt').textContent=$('bw').value+' px';autosave()};
 onkeydown=e=>{
  const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.code];
