@@ -60,9 +60,11 @@ small{opacity:.7;display:block;line-height:1.4}
   <div class="r">Vibración mayor (V) <input type="range" id="vv" min="0" max="30" step="0.5"><span id="vvt"></span></div>
  </section>
  <section><h2>Cuadros guía (no salen en el video)</h2>
-  <div class="r"><label><input type="checkbox" id="gcab"> Cabeza</label><label><input type="checkbox" id="gcue"> Cuerpo</label><button id="gedit">Editar cuadros</button></div>
-  <div class="r"><button id="gfit">Ajustar a la pose actual</button><button id="gall">Mostrar todos</button><button id="gnone">Ocultar todos</button></div>
-  <small>Son del personaje elegido. Con “Editar cuadros” activo, arrastra un cuadro para moverlo o una esquina para cambiar su tamaño. Las flechas mueven el último que tocaste (Shift avanza más).</small>
+  <div class="r"><label><input type="checkbox" id="gceb"> Cuadro cebolla</label><label><input type="checkbox" id="gact"> Cuadro de pose actual</label></div>
+  <div class="r">Mostrar <label><input type="checkbox" id="gcab"> Cabeza</label><label><input type="checkbox" id="gcue"> Cuerpo</label></div>
+  <div class="r"><button id="gfit">Tomar cebolla de esta pose</button><button id="gedit">Editar cebolla</button></div>
+  <div class="r"><button id="gall">Mostrar todas las cebollas</button><button id="gnone">Ocultar todos los cuadros</button></div>
+  <small>La cebolla queda fija en la pantalla en todas las poses y cortes del plano. Arrastra el muñeco o cambia su tamaño para meterlo dentro. Con “Editar cebolla” activo puedes mover sus cuadros, estirarlos por las esquinas o usar las flechas.</small>
  </section>
  <section><h2>Planos</h2>
   <div class="r"><button data-t="1">Primer plano</button><button data-t="2">Dividido 2</button><button data-t="3">Dividido 3</button><button data-t="0">Todos</button></div>
@@ -85,7 +87,8 @@ small{opacity:.7;display:block;line-height:1.4}
 <script>
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
-const mk=(i,n)=>({name:n,guias:{ver:{},cabeza:null,cuerpo:null},imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,bsize:{},hsize:{},hoff:{},vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+const nuevaGuia=()=>({ceb:true,act:false,cabeza:true,cuerpo:true,m:{}});
+const mk=(i,n)=>({name:n,guias:nuevaGuia(),imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,bsize:{},hsize:{},hoff:{},vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
 // Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
 const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'sentado_1',view:'lado',vis:i<2,think:false,clip:null});
@@ -259,7 +262,7 @@ function draw(now){
   g.restore();
   s.bb=[s.x*W-wb/2,s.y*H-hb,wb,hb,shown.body];
   // medidas de la pose sin salto ni vibración: [centro x, arriba, ancho, alto] según el tamaño del muñeco
-  s.ref={cabeza:[px/h,(py-hh)/h,hw/h,hh/h],cuerpo:[0,-hb/h,wb/h,hb/h]};
+  s.ref={cabeza:[px/h,(py-hh)/h,hw/h,hh/h],cuerpo:[0,-hb/h,wb/h,hb/h],real:!!(head&&bi)};
   const top=Math.min(s.y*H-hb,s.y*H+py-hh);
   s.box=[s.x*W-wb/2,top,wb,s.y*H-top];
  }
@@ -267,16 +270,32 @@ function draw(now){
 // ---- cuadros guía: van en un lienzo aparte (ov), que nunca se graba ----
 const ov=$('ov'),og=ov.getContext('2d'),PARTES=['cabeza','cuerpo'],COLOR={cabeza:'#ff2d95',cuerpo:'#1e6bff'};
 let editando=false,parte='cabeza';
-// rectángulo [x,y,ancho,alto] en el lienzo; se mueve y escala junto con su personaje
-function rectGuia(i,p){
- const c=C[i],s=L.ch[i],b=c.guias[p];
- if(!s.vis||!c.guias.ver[p]||!b)return null;
- const h=s.s*cv.height,w=b[2]*h,cx=s.x*cv.width+(s.flip?-b[0]:b[0])*h;
- return[cx-w/2,s.y*cv.height+b[1]*h,w,b[3]*h];
+// cada plano (y formato) tiene su propia cebolla
+const plano=()=>$('fmt').value+'|'+(L.key||'base');
+const cebolla=i=>C[i].guias.m[plano()];
+// rectángulo de la pose actual, en el lienzo: sigue al muñeco
+function rectPose(i,p){
+ const s=L.ch[i],r=s.ref;if(!r)return null;
+ const b=r[p],h=s.s*cv.height,w=b[2]*h;
+ return[s.x*cv.width+(s.flip?-b[0]:b[0])*h-w/2,s.y*cv.height+b[1]*h,w,b[3]*h];
 }
-function ponerRect(p,[x,y,w,h]){
- const s=L.ch[sel],u=s.s*cv.height,dx=(x+w/2-s.x*cv.width)/u;
- C[sel].guias[p]=[s.flip?-dx:dx,(y-s.y*cv.height)/u,w/u,h/u];
+// rectángulo cebolla: fijo en la pantalla (guardado como fracción del lienzo)
+function rectGuia(i,p){
+ const g0=C[i].guias,b=cebolla(i);
+ if(!L.ch[i].vis||!g0.ceb||!g0[p]||!b)return null;
+ return[b[p][0]*cv.width,b[p][1]*cv.height,b[p][2]*cv.width,b[p][3]*cv.height];
+}
+const aFraccion=([x,y,w,h])=>[x/cv.width,y/cv.height,w/cv.width,h/cv.height];
+function ponerRect(p,r){cebolla(sel)[p]=aFraccion(r)}
+function tomarCebolla(i){
+ C[i].guias.m[plano()]=Object.fromEntries(PARTES.map(p=>[p,aFraccion(rectPose(i,p))]));
+}
+function marco(r,color,trazo,grosor,texto,abajo){
+ const u=cv.height/720;
+ og.setLineDash([]);og.lineWidth=(grosor+2)*u;og.strokeStyle='rgba(0,0,0,.55)';if(trazo[0]<5)og.strokeRect(...r);else{og.strokeStyle='rgba(255,255,255,.85)';og.strokeRect(...r)}
+ og.setLineDash(trazo.map(v=>v*u));og.lineWidth=grosor*u;og.strokeStyle=color;og.strokeRect(...r);
+ og.font=`bold ${15*u}px system-ui`;og.textBaseline='bottom';og.fillStyle=color;
+ og.fillText(texto,r[0]+4*u,abajo?r[1]+r[3]-3*u:r[1]-3*u);
 }
 function guias(){
  if(ov.width!==cv.width||ov.height!==cv.height){ov.width=cv.width;ov.height=cv.height}
@@ -284,16 +303,17 @@ function guias(){
  if(rec)return;
  const u=cv.height/720;
  for(const i of L.order){
-  const c=C[i],s=L.ch[i];
+  const c=C[i],s=L.ch[i],v=c.guias;
+  // la primera pose que se ve en un plano queda como su cebolla
+  if(ready&&!playing&&!drag&&s.vis&&s.ref&&s.ref.real&&!cebolla(i)){tomarCebolla(i);autosave()}
   for(const p of PARTES){
-   if(c.guias.ver[p]&&!c.guias[p]&&s.ref){c.guias[p]=[...s.ref[p]];autosave()}
-   const r=rectGuia(i,p);if(!r)continue;
-   const activo=editando&&i===sel;
-   og.setLineDash([]);og.lineWidth=(activo?5:4)*u;og.strokeStyle='rgba(255,255,255,.85)';og.strokeRect(...r);
-   og.setLineDash([10*u,7*u]);og.lineWidth=(activo?3:2)*u;og.strokeStyle=COLOR[p];og.strokeRect(...r);
-   og.font=`bold ${15*u}px system-ui`;og.textBaseline='bottom';og.fillStyle=COLOR[p];
-   og.fillText(`${c.name} · ${p}`,r[0]+4*u,p==='cabeza'?r[1]-3*u:r[1]+r[3]-3*u);
-   if(activo)for(const[a,b]of[[0,0],[1,0],[0,1],[1,1]])og.fillRect(r[0]+a*r[2]-6*u,r[1]+b*r[3]-6*u,12*u,12*u);
+   const r=rectGuia(i,p),activo=editando&&i===sel;
+   if(r){
+    marco(r,COLOR[p],[12,7],activo?3:2,`${c.name} · cebolla ${p}`,p==='cuerpo');
+    if(activo){og.fillStyle=COLOR[p];for(const[a,b]of[[0,0],[1,0],[0,1],[1,1]])og.fillRect(r[0]+a*r[2]-6*u,r[1]+b*r[3]-6*u,12*u,12*u)}
+   }
+   const a=s.vis&&v.act&&v[p]&&rectPose(i,p);
+   if(a)marco(a,'#ffd500',[3,5],2,p==='cabeza'?'actual':'',false);
   }
  }
 }
@@ -318,15 +338,23 @@ function arrastrarGuia(d,x,y){
  ponerRect(d.p,[a,b,w,h]);
 }
 function guiasUI(){
- const v=C[sel].guias.ver;$('gcab').checked=!!v.cabeza;$('gcue').checked=!!v.cuerpo;$('gedit').className=editando?'on':'';
+ const v=C[sel].guias;
+ for(const[id,k]of CASILLAS)$(id).checked=v[k];
+ $('gedit').className=editando?'on':'';
 }
-const verGuias=(c,si)=>{for(const p of PARTES)c.guias.ver[p]=si};
-$('gcab').onchange=e=>{C[sel].guias.ver.cabeza=e.target.checked;e.target.blur();autosave()};
-$('gcue').onchange=e=>{C[sel].guias.ver.cuerpo=e.target.checked;e.target.blur();autosave()};
-$('gedit').onclick=()=>{editando=!editando;if(editando){fixing=false;L.ch[sel].vis=true;const v=C[sel].guias.ver;if(!v.cabeza&&!v.cuerpo)verGuias(C[sel],true)}ui()};
-$('gfit').onclick=()=>{const r=L.ch[sel].ref;if(!r)return alert('Primero pon visible el personaje.');for(const p of PARTES)C[sel].guias[p]=[...r[p]];verGuias(C[sel],true);ui()};
-$('gall').onclick=()=>{C.forEach(c=>verGuias(c,true));ui()};
-$('gnone').onclick=()=>{C.forEach(c=>verGuias(c,false));editando=false;ui()};
+const CASILLAS=[['gceb','ceb'],['gact','act'],['gcab','cabeza'],['gcue','cuerpo']];
+for(const[id,k]of CASILLAS)$(id).onchange=e=>{C[sel].guias[k]=e.target.checked;e.target.blur();autosave()};
+$('gfit').onclick=()=>{
+ if(!L.ch[sel].vis||!L.ch[sel].ref)return alert('Primero pon visible el personaje.');
+ tomarCebolla(sel);const v=C[sel].guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true;ui();
+};
+$('gedit').onclick=()=>{
+ editando=!editando;
+ if(editando){fixing=false;const v=C[sel].guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true;if(!cebolla(sel)&&L.ch[sel].ref)tomarCebolla(sel)}
+ ui();
+};
+$('gall').onclick=()=>{C.forEach(c=>{const v=c.guias;v.ceb=true;if(!v.cabeza&&!v.cuerpo)v.cabeza=v.cuerpo=true});ui()};
+$('gnone').onclick=()=>{C.forEach(c=>{c.guias.ceb=c.guias.act=false});editando=false;ui()};
 function frame(now){
  if(playing){
   t=AC.currentTime-t0;
@@ -461,7 +489,7 @@ async function unpack(p){
  // proyectos guardados antes del salto alto: se duplica su altura
  if(tv[3]!=='alto')tv=[tv[0],tv[1]*2];
  [$('tms').value,$('tpow').value]=tv;tlabels();
- for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;if(d.guias)c.guias=d.guias;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
+ for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;if(d.guias&&d.guias.m)c.guias=d.guias;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
 }
