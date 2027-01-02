@@ -43,7 +43,10 @@ small{opacity:.7;display:block;line-height:1.4}
   <small id="info"></small>
   <div class="r">Cara <select id="pose"></select> <select id="view"><option value="lado">3/4</option><option value="frente">Frente</option></select> <button id="bodies">Cuerpos</button></div>
   <div class="r" id="gal"></div>
-  <div class="r">Cabeza <input type="range" id="head" min="0.1" max="1.5" step="0.01"><button id="fix">Mover cabeza</button></div>
+  <div class="r">Solo este cuerpo <input type="range" id="bfit" min="30" max="300" step="1"><span id="bfitt"></span></div>
+  <div class="r">Solo esta cara <input type="range" id="hfit" min="30" max="300" step="1"><span id="hfitt"></span></div>
+  <div class="r"><button id="fitreset">Restablecer estos ajustes</button> Mover cabeza afecta <select id="mmode"><option value="cuerpo">a este cuerpo</option><option value="cara">solo a esta cara</option></select></div>
+  <div class="r">Cabeza (todas) <input type="range" id="head" min="0.1" max="1.5" step="0.01"><button id="fix">Mover cabeza</button></div>
   <small>Con “Mover cabeza” activo, arrastra sobre la vista o usa las flechas (Shift avanza más). Púlsalo otra vez para terminar.</small>
   <div class="r">Tamaño <input type="range" id="size" min="0.2" max="4" step="0.01"></div>
   <div class="r"><button id="vis">Visible</button><button id="flip">Voltear</button><button id="think">Pensando</button><button id="front">Al frente</button></div>
@@ -76,7 +79,7 @@ small{opacity:.7;display:block;line-height:1.4}
 <script>
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 const AC=new (window.AudioContext||window.webkitAudioContext)();
-const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
+const mk=(i,n)=>({name:n,imgs:{},src:{},poses:new Set(['normal']),bodies:new Set(),neck:{},head:.38,bsize:{},hsize:{},hoff:{},vibN:3,vibV:5,mOpen:120,mClosed:80,audio:null,tl:[],buf:null,env:null,peak:1,sync:[],sens:50,blink:2+Math.random()*4});
 // Nombres de los personajes: deben coincidir con los archivos de assets
 let C=['bayron','maria','marcos','personaje4','personaje5'].map((n,i)=>mk(i,n));
 const st=(i)=>({x:[.25,.75,.5,.4,.6][i],y:1,s:.75,flip:false,pose:'normal',body:'sentado_1',view:'lado',vis:i<2,think:false,clip:null});
@@ -211,8 +214,11 @@ function draw(now){
   const h=s.s*H,w=bi?h*bi.width/bi.height:h*.6;
   const amp=(talk?(past.length&&past[past.length-1].boost?c.vibV:c.vibN):.4)*H/720;
   const x=s.x*W+Math.sin(sec*31+i)*amp,y=s.y*H+Math.sin(sec*23+i*2)*amp;
-  const[nx,ny]=c.neck[shown.body]||[.5,.22],px=(nx-.5)*w,py=(ny-1)*h;
-  const hh=h*c.head,hw=head?hh*head.width/head.height:hh*.8;
+  // ajuste propio de cada cuerpo y de cada cara
+  c.now=want;
+  const fk=shown.face+'_'+shown.view,bf=c.bsize[shown.body]||1,hb=h*bf,wb=w*bf,off=c.hoff[fk]||[0,0];
+  const[nx,ny]=c.neck[shown.body]||[.5,.22],px=(nx-.5)*wb+off[0]*h,py=(ny-1)*hb+off[1]*h;
+  const hh=h*c.head*(c.hsize[fk]||1),hw=head?hh*head.width/head.height:hh*.8;
   g.save();
   if(s.clip){const[a,b,cw,ch]=s.clip;g.beginPath();g.rect(a*W,b*H,cw*W,ch*H);g.clip()}
   const paint=q=>{
@@ -220,20 +226,20 @@ function draw(now){
    // punto fijo en los pies, o en el borde de la pantalla si los pies no se ven
    const foot=Math.min(0,(s.clip?(s.clip[1]+s.clip[3])*H:H)-y);
    q.translate(0,foot);q.scale(1-kb*.35,1+kb);q.translate(0,-foot);
-   if(bi)q.drawImage(bi,-w/2,-h,w,h);else{q.fillStyle='#3a4166';q.fillRect(-w/2,py,w,-py)}
+   if(bi)q.drawImage(bi,-wb/2,-hb,wb,hb);else{q.fillStyle='#3a4166';q.fillRect(-wb/2,py,wb,-py)}
    if(head)q.drawImage(head,px-hw*(1-kh*.35)/2,py-hh*(1+kh),hw*(1-kh*.35),hh*(1+kh));
    else{q.fillStyle='#596199';q.fillRect(px-hw/2,py-hh,hw,hh);q.fillStyle='#fff';q.font=`${H/30}px sans-serif`;q.textAlign='center';q.fillText(c.name+(mouth?' O':' —'),px,py-hh/2)}
-   if(hand)q.drawImage(hand,-w/2,-h,w,h);
+   if(hand)q.drawImage(hand,-wb/2,-hb,wb,hb);
    q.restore();
   };
   const hx=x+(s.flip?-px:px);
-  if($('bon').checked)outline(Math.min(x-w/2,hx-hw/2),Math.min(y-h,y+py-hh)-k*(h+hh),Math.max(x+w/2,hx+hw/2),Math.max(y,y+py),paint);
+  if($('bon').checked)outline(Math.min(x-wb/2,hx-hw/2),Math.min(y-hb,y+py-hh)-k*(h+hh),Math.max(x+wb/2,hx+hw/2),Math.max(y,y+py),paint);
   else paint(g);
   if(fixing&&i===sel&&!rec){g.setLineDash([8,6]);g.strokeStyle='#ff2d95';g.lineWidth=2;g.strokeRect(hx-hw/2,y+py-hh,hw,hh)}
   g.restore();
-  s.bb=[s.x*W-w/2,s.y*H-h,w,h,bk];
-  const top=Math.min(s.y*H-h,s.y*H+py-hh);
-  s.box=[s.x*W-w/2,top,w,s.y*H-top];
+  s.bb=[s.x*W-wb/2,s.y*H-hb,wb,hb,shown.body];
+  const top=Math.min(s.y*H-hb,s.y*H+py-hh);
+  s.box=[s.x*W-wb/2,top,wb,s.y*H-top];
  }
 }
 function frame(now){
@@ -292,7 +298,7 @@ function ui(){
  $('name').value=c.name;$('size').value=s.s;$('sens').value=c.sens;$('view').value=s.view;
  $('pose').innerHTML='';[...c.poses].forEach(p=>$('pose').add(new Option(p,p)));$('pose').value=s.pose;
  gallery();
- $('head').value=c.head;
+ $('head').value=c.head;fitUI();
  $('mo').value=c.mOpen;$('mc').value=c.mClosed;$('vn').value=c.vibN;$('vv').value=c.vibV;labels();$('fix').className=fixing?'on':'';
  for(const[id,on]of[['vis',s.vis],['flip',s.flip],['think',s.think]])$(id).className=on?'on':'';
  $('info').textContent=`${Object.keys(c.imgs).length} imágenes. ${c.buf?'Audio de '+c.buf.duration.toFixed(1)+' s':'Sin audio'}. ${c.tl.length} cambios de pose.`;
@@ -362,10 +368,10 @@ $('exp').onclick=async()=>{
  rec=r;$('exp').textContent='⏹ Terminar y descargar';r.start();play();
 };
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,$('tmode').value],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
+const pack=()=>({chars:C.map(c=>({name:c.name,sens:c.sens,neck:c.neck,head:c.head,bsize:c.bsize,hsize:c.hsize,hoff:c.hoff,vibN:c.vibN,vibV:c.vibV,mOpen:c.mOpen,mClosed:c.mClosed,sync:c.sync,audio:c.audio,files:Object.values(c.src)})),script,mem,trans:[$('tms').value,$('tpow').value,$('tmode').value],blinkMs:$('bdur').value,L,cuts,plans,guideSrc,fmt:$('fmt').value,color:$('color').value,border:[$('bon').checked,$('bcol').value,$('bw').value]});
 async function unpack(p){
  const list=[];script=p.script||[];mem=p.mem||{};$('bdur').value=p.blinkMs||130;[$('tms').value,$('tpow').value,$('tmode').value]=p.trans||[160,5,'cabeza'];tlabels();
- for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
+ for(const[i,d]of p.chars.entries()){const c=mk(i,d.name);c.sens=d.sens;c.neck=d.neck||{};c.head=d.head||.38;c.bsize=d.bsize||{};c.hsize=d.hsize||{};c.hoff=d.hoff||{};c.vibN=d.vibN??3;c.vibV=d.vibV??5;c.mOpen=d.mOpen??120;c.mClosed=d.mClosed??80;c.sync=d.sync;for(const[n,u]of d.files)await addImg(c,n,u);if(d.audio)await addAudio(c,d.audio);list.push(c)}
  C=list;L=p.L;cuts=p.cuts;plans=p.plans;guideSrc=p.guideSrc;guide=guideSrc?await img(guideSrc):null;
  $('fmt').value=p.fmt;$('color').value=p.color;const bd=p.border||[false,'#ffffff',6];$('bon').checked=bd[0];$('bcol').value=bd[1];$('bw').value=bd[2];$('bwt').textContent=bd[2]+' px';size();rebuild();await Promise.all(C.map(loadAssets));
 }
@@ -391,7 +397,26 @@ cv.onpointerdown=e=>{
 };
 cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e),s=L.ch[sel];if(drag.neck){nudge(x-drag.x,y-drag.y);drag.x=x;drag.y=y;return}s.x=x/cv.width-drag.dx;s.y=y/cv.height-drag.dy;drag.moved=true};
 cv.onpointerup=cv.onpointercancel=()=>{if(drag&&drag.neck)autosave();else if(drag&&drag.moved)geo();drag=null};
+// qué cara y cuerpo se están viendo del personaje elegido
+function current(){
+ const c=C[sel],s=L.ch[sel],n=playing&&c.now;
+ const body=n?n.body:c.imgs['b_'+s.body]?s.body:c.imgs.b_sentado_1?'sentado_1':[...c.bodies].find(b=>c.imgs['b_'+b])||s.body;
+ const face=n?n.face:s.pose,view=n?n.view:s.view;
+ return{c,body,face,view,fk:face+'_'+view};
+}
+function fitUI(){
+ const{c,body,face,view,fk}=current(),a=Math.round((c.bsize[body]||1)*100),b=Math.round((c.hsize[fk]||1)*100);
+ $('bfit').value=a;$('hfit').value=b;
+ $('bfitt').textContent=`${body}: ${a} %`;$('hfitt').textContent=`${face} ${view==='lado'?'3/4':'frente'}: ${b} %`;
+}
+$('bfit').oninput=e=>{const{c,body}=current();c.bsize[body]=e.target.value/100;fitUI();autosave()};
+$('hfit').oninput=e=>{const{c,fk}=current();c.hsize[fk]=e.target.value/100;fitUI();autosave()};
+$('fitreset').onclick=()=>{const{c,body,fk}=current();delete c.bsize[body];delete c.hsize[fk];delete c.hoff[fk];fitUI();autosave()};
 function nudge(dx,dy){
+ if($('mmode').value==='cara'){
+  const{c,fk}=current(),s=L.ch[sel],o=c.hoff[fk]||[0,0],h=s.s*cv.height;
+  c.hoff[fk]=[o[0]+(s.flip?-dx:dx)/h,o[1]+dy/h];return;
+ }
  const s=L.ch[sel],b=s.bb;if(!b)return;
  const n=C[sel].neck[b[4]]||[.5,.22];
  C[sel].neck[b[4]]=[n[0]+(s.flip?-dx:dx)/b[2],n[1]+dy/b[3]];
